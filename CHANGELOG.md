@@ -9,6 +9,40 @@ Version `1.0.0` is the first release where every number quoted in the README can
 be reproduced from a file committed to this repository. Earlier releases could
 not make that claim, which is the whole point of the project.
 
+## [1.0.2] — 2026-12-05
+
+### Fixed
+
+- **Rule abstention (`UNKNOWN`) now propagates to the overall verdict on both CLI
+  and MCP.** Previously, `cli.build_report()` and `server.deliver_verify()`
+  recomputed the overall verdict solely from error and blocked counts, dropping
+  `CRITICAL_RULES` abstentions and turning `UNKNOWN` into `PASS` — letting 13/15
+  SolidWorks exports pass (`EXIT=0` on CLI, `VERIFIED` and committable on MCP)
+  despite the paper and README reporting them as `UNKNOWN`. Both entry points and
+  `pipeline.verify_paths()` now propagate per-file `UNKNOWN` (`EXIT=2` on CLI;
+  `verdict="UNKNOWN"`, `state="FAILED"`, `ok=False`, `code="E_NOT_JUDGED"` on
+  MCP, with `deliver_commit()` refusing with `E_NOT_VERIFIED`). Removed dead
+  `pipeline.verdict_from()`, and added `"abstained"` rule IDs to
+  `FileVerdict.as_dict()`.
+- **Unsupported file types (`kind == "other"`, e.g. `.txt`) no longer pass with
+  zero checks.** `verify_file()` now emits a blocked `file.kind` check
+  (`UNKNOWN`). On MCP, `deliver_stage()` separates `unsupported` files (mixed
+  directories stage and judge supported CAD artefacts only; unsupported-only
+  inputs verify as `UNKNOWN` / `FAILED` and cannot commit). On CLI,
+  unsupported-only inputs exit `2` (`unknown`) unless `--require` is unsatisfied
+  (`fail` / `1`), truly empty directories remain `fail` / `1`, and mixed
+  directories preserve `LEGACY_COMPAT` behavior.
+- **Duplicate basenames from different subdirectories can no longer overwrite
+  each other silently in staging or commit.** `StagingStore.create()` now raises
+  `DuplicateNameError` before creating any staging directory, and both
+  `deliver_stage()` and `deliver_commit()` refuse with `E_DUPLICATE_NAME`.
+
+### Added
+
+- Regression suite `tests/test_verdict_aggregation.py` covering abstention
+  propagation (CLI + MCP), unsupported file handling (standalone and mixed
+  directories), and duplicate-filename refusal.
+
 ## [1.0.1] — 2026-11-28
 
 ### Fixed

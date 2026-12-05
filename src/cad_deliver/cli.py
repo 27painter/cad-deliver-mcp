@@ -100,16 +100,18 @@ def build_report(
     of error-severity findings, `blocked` still the count of checks that could
     not run) because reports already saved elsewhere must stay readable.
     """
-    failures = sum(len(v.errors) for v in verdicts)
-    warnings = sum(len(v.warnings) for v in verdicts)
-    blocked = sum(len(v.blocked) for v in verdicts)
+    checked_verdicts = [v for v in verdicts if v.kind != "other"]
+    active_verdicts = checked_verdicts if checked_verdicts else verdicts
 
-    present = {v.kind for v in verdicts if v.kind != "other"}
+    failures = sum(len(v.errors) for v in active_verdicts)
+    warnings = sum(len(v.warnings) for v in active_verdicts)
+    blocked = sum(len(v.blocked) for v in active_verdicts)
+
+    present = {v.kind for v in checked_verdicts}
     missing = [kind for kind in required if kind not in present]
     failures += len(missing)
 
-    empty = not any(v.kind != "other" for v in verdicts)
-    if empty:
+    if not verdicts:
         # A job that produced nothing must never report success.
         failures += 1
 
@@ -117,6 +119,8 @@ def build_report(
     if failures or crashed:
         verdict = Verdict.FAIL
     elif blocked:
+        verdict = Verdict.UNKNOWN
+    elif any(v.verdict is Verdict.UNKNOWN for v in active_verdicts):
         verdict = Verdict.UNKNOWN
     else:
         verdict = Verdict.PASS
@@ -153,7 +157,7 @@ def build_report(
         },
         "blocked": [
             {"path": v.path, "id": check.ident, "detail": check.detail}
-            for v in verdicts
+            for v in active_verdicts
             for check in v.checks
             if not check.ok and check.severity == "blocked"
         ],
@@ -164,7 +168,7 @@ def build_report(
                 "kind": v.kind,
                 "bytes": v.bytes,
                 "sha256": v.sha256,
-                "checks": [c.as_dict() for c in v.checks],
+                "checks": [] if (v.kind == "other" and checked_verdicts) else [c.as_dict() for c in v.checks],
             }
             for v in verdicts
         ],
@@ -175,8 +179,9 @@ def _print_report(report: dict, verdicts, quiet: bool) -> None:
     if quiet:
         pass
     else:
+        has_checked = any(v.kind != "other" for v in verdicts)
         for file_verdict in verdicts:
-            if file_verdict.kind == "other":
+            if file_verdict.kind == "other" and has_checked:
                 continue
             print(f"{file_verdict.kind:<8} {os.path.basename(file_verdict.path)}  {file_verdict.bytes} B")
             for check in file_verdict.checks:
@@ -206,11 +211,23 @@ def _print_report(report: dict, verdicts, quiet: bool) -> None:
         f"{counts['warnings']} warning(s), {counts['blocked']} not checked)  -> {report['_out']}"
     )
     if report["verdict"] == "unknown":
-        print(
-            "unknown is not a pass: a reader this check needs was missing, so part of the "
-            "delivery was never examined. Install the dependency (or run deliver with the venv "
-            "interpreter) and judge again."
-        )
+        if counts["blocked"]:
+            if all(entry.get("id") == "file.kind" for entry in report.get("blocked", [])):
+                print(
+                    "unknown is not a pass: none of the files matched a supported CAD format, "
+                    "so nothing was inspected."
+                )
+            else:
+                print(
+                    "unknown is not a pass: a reader this check needs was missing, so part of the "
+                    "delivery was never examined. Install the dependency (or run deliver with the venv "
+                    "interpreter) and judge again."
+                )
+        else:
+            print(
+                "unknown is not a pass: one or more critical standard rules abstained because "
+                "their preconditions did not hold, so the delivery was not judged."
+            )
 
 
 def main(argv: list[str] | None = None) -> int:

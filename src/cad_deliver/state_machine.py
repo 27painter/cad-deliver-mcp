@@ -56,6 +56,14 @@ def digest(path: str | os.PathLike) -> str:
     return sha.hexdigest()
 
 
+class DuplicateNameError(ValueError):
+    """Raised when two staged sources claim the same filename."""
+
+    def __init__(self, duplicates: list[str]) -> None:
+        self.duplicates = sorted(set(duplicates))
+        super().__init__("duplicate filename(s): " + ", ".join(self.duplicates))
+
+
 @dataclass
 class StagedFile:
     name: str            # basename, preserved
@@ -143,18 +151,32 @@ class StagingStore:
         and commit must compare against what was *staged*, not against whatever
         is on disk later.
         """
+        source_list = [Path(source) for source in sources]
+        names = list(logical_names) if logical_names is not None else None
+        resolved_entries: list[tuple[Path, str]] = []
+        seen: set[str] = set()
+        duplicates: list[str] = []
+        for index, src in enumerate(source_list):
+            if not src.is_file():
+                raise FileNotFoundError(f"not a file: {src}")
+            name = names[index] if names else src.name
+            key = os.path.normcase(name)
+            if key in seen:
+                duplicates.append(name)
+            else:
+                seen.add(key)
+            resolved_entries.append((src, name))
+
+        if duplicates:
+            raise DuplicateNameError(duplicates)
+
         staging_id = uuid.uuid4().hex[:16]
         folder = self.folder(staging_id)
         files_dir = self.files_dir(staging_id)
         files_dir.mkdir(parents=True, exist_ok=False)
 
-        names = list(logical_names) if logical_names is not None else None
         staged: list[StagedFile] = []
-        for index, source in enumerate(sources):
-            src = Path(source)
-            if not src.is_file():
-                raise FileNotFoundError(f"not a file: {src}")
-            name = names[index] if names else src.name
+        for src, name in resolved_entries:
             rel = name
             target = files_dir / rel
             target.parent.mkdir(parents=True, exist_ok=True)

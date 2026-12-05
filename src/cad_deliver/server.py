@@ -51,9 +51,9 @@ from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
 from .models import StageState, Verdict  # noqa: E402
-from .pipeline import verify_file  # noqa: E402
+from .pipeline import classify, verify_file  # noqa: E402
 from .rules import DEFAULT_PROFILE, available_profiles  # noqa: E402
-from .state_machine import StagingStore  # noqa: E402
+from .state_machine import DuplicateNameError, StagingStore  # noqa: E402
 
 SERVER_NAME = "cad-deliver-mcp"
 
@@ -154,9 +154,26 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         if not files:
             return {"ok": False, "code": "E_NO_INPUT", "reason": "no file to stage"}
 
-        record = store.create(files, profile)
-        log.info("staged %s with %d file(s) under profile %s", record.staging_id, len(files), profile)
-        return {
+        supported = [p for p in files if classify(p) is not None]
+        unsupported = [p for p in files if classify(p) is None]
+        to_stage = supported if supported else files
+
+        try:
+            record = store.create(to_stage, profile)
+        except DuplicateNameError as exc:
+            return {
+                "ok": False,
+                "code": "E_DUPLICATE_NAME",
+                "reason": (
+                    "duplicate filename(s) in staging input: "
+                    + ", ".join(exc.duplicates)
+                    + "; rename or stage them separately so files do not overwrite each other"
+                ),
+                "duplicates": exc.duplicates,
+            }
+
+        log.info("staged %s with %d file(s) under profile %s", record.staging_id, len(to_stage), profile)
+        result: dict[str, Any] = {
             "ok": True,
             "staging_id": record.staging_id,
             "profile": record.profile,
@@ -165,8 +182,15 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
                 {"name": f.name, "bytes": f.bytes, "sha256": f.sha256, "source": f.source}
                 for f in record.files
             ],
+            "unsupported": unsupported,
             "next": "deliver_verify",
         }
+        if unsupported:
+            result["note"] = (
+                f"{len(unsupported)} unsupported file(s) will not be judged: "
+                + ", ".join(Path(p).name for p in unsupported)
+            )
+        return result
 
     @mcp.tool()
     def deliver_verify(staging_id: str) -> dict[str, Any]:
@@ -226,13 +250,21 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             fixes.extend(verdict.fixes())
 
         errors = [c for c in checks if not c["ok"] and c["severity"] == "error"]
-        errors += [r for r in rules if not r["ok"] and r["severity"] == "error"]
+        errors += [
+            r for r in rules
+            if not r["ok"] and r["severity"] == "error" and r.get("applicable", True)
+        ]
         blocked = [c for c in checks if not c["ok"] and c["severity"] == "blocked"]
-        blocked += [r for r in rules if not r["ok"] and r["severity"] == "blocked"]
+        blocked += [
+            r for r in rules
+            if not r["ok"] and r["severity"] == "blocked" and r.get("applicable", True)
+        ]
 
-        if errors:
+        if errors or any(f["verdict"] == Verdict.FAIL.value for f in files):
             overall = Verdict.FAIL
         elif blocked:
+            overall = Verdict.UNKNOWN
+        elif any(f["verdict"] == Verdict.UNKNOWN.value for f in files):
             overall = Verdict.UNKNOWN
         else:
             overall = Verdict.PASS
@@ -245,7 +277,10 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             "errors": len(errors),
             "blocked": len(blocked),
             "warnings": len([c for c in checks if not c["ok"] and c["severity"] == "warning"])
-            + len([r for r in rules if not r["ok"] and r["severity"] == "warning"]),
+            + len([
+                r for r in rules
+                if not r["ok"] and r["severity"] == "warning" and r.get("applicable", True)
+            ]),
         }
         if overall is Verdict.PASS:
             record.state = StageState.VERIFIED.value
@@ -258,14 +293,18 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             record.state = StageState.FAILED.value
             if overall is Verdict.UNKNOWN:
                 record.code = "E_NOT_JUDGED"
-                record.reason = "a reader was missing, so the delivery was not judged"
+                record.reason = (
+                    "a reader was missing or file type was unsupported, so the delivery was not judged"
+                    if blocked
+                    else "critical compliance rule(s) abstained, so the delivery was not judged"
+                )
         record.touch(f"verify -> {overall.value}")
         store.save(record)
 
         log.info("verify %s -> %s (errors=%d blocked=%d)", staging_id, overall.value,
                  len(errors), len(blocked))
         return {
-            "ok": overall is not Verdict.FAIL,
+            "ok": overall is Verdict.PASS,
             "staging_id": staging_id,
             "state": record.state,
             "verdict": overall.value,
@@ -321,6 +360,27 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
                 "state": record.state,
                 "reason": record.reason,
                 "changed": changed,
+            }
+
+        seen_names: set[str] = set()
+        dup_names: list[str] = []
+        for item in record.files:
+            key = os.path.normcase(item.name)
+            if key in seen_names:
+                dup_names.append(item.name)
+            else:
+                seen_names.add(key)
+        if dup_names:
+            unique_dups = sorted(set(dup_names))
+            return {
+                "ok": False,
+                "code": "E_DUPLICATE_NAME",
+                "reason": (
+                    "staging record contains duplicate filename(s): "
+                    + ", ".join(unique_dups)
+                    + "; cannot commit without overwriting"
+                ),
+                "duplicates": unique_dups,
             }
 
         target = Path(target_dir)

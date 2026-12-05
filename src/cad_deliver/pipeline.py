@@ -167,6 +167,7 @@ class FileVerdict:
             "verdict": self.verdict.value,
             "checks": [c.as_dict() for c in self.checks],
             "rules": [r.as_dict() for r in self.rules],
+            "abstained": [r.rule_id for r in self.rules if not r.applicable],
             "counts": {
                 "errors": len(self.errors),
                 "warnings": len(self.warnings),
@@ -215,6 +216,14 @@ def verify_file(path: str | os.PathLike, profile: str = DEFAULT_PROFILE) -> File
     verdict = FileVerdict(path=os.path.abspath(path), kind=kind, bytes=size, sha256=sha256(path))
 
     if kind == "other":
+        verdict.checks.append(
+            Check(
+                "file.kind",
+                False,
+                "unsupported type, nothing was inspected",
+                severity=Severity.BLOCKED.value,
+            )
+        )
         return verdict
 
     minimum = MIN_BYTES.get(kind, 1)
@@ -272,32 +281,11 @@ def verify_paths(paths: list[str] | list[os.PathLike], profile: str = DEFAULT_PR
     if not files:
         notes.append("no file was verified: the delivery is empty")
 
-    errors = sum(len(f.errors) for f in files)
-    blocked = sum(len(f.blocked) for f in files)
-    crashed = [f for f in files if f.crashed]
-
-    if errors or crashed:
+    if any(f.verdict is Verdict.FAIL for f in files):
         verdict = Verdict.FAIL
-    elif blocked or not files:
+    elif not files or any(f.verdict is Verdict.UNKNOWN for f in files):
         verdict = Verdict.UNKNOWN
     else:
         verdict = Verdict.PASS
 
     return DeliveryVerdict(verdict=verdict, profile=profile, files=files, notes=notes)
-
-
-def verdict_from(checks: list[Check], rules: list[RuleResult] | None = None) -> Verdict:
-    """Shared rule for turning findings into a three-state answer."""
-    rules = rules or []
-    if any((not c.ok and c.severity == Severity.ERROR.value) for c in checks):
-        return Verdict.FAIL
-    if any((not r.ok and r.severity is Severity.ERROR) for r in rules):
-        return Verdict.FAIL
-    if any((not c.ok and c.severity == Severity.BLOCKED.value) for c in checks):
-        return Verdict.UNKNOWN
-    if any((not r.ok and r.severity is Severity.BLOCKED) for r in rules):
-        return Verdict.UNKNOWN
-    # Nothing was verified when every rule stepped aside; see FileVerdict.verdict.
-    if rules and all(not r.applicable for r in rules):
-        return Verdict.UNKNOWN
-    return Verdict.PASS
