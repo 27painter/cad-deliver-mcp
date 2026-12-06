@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Literal
 
 from ..core import DWG_VERSIONS
@@ -24,6 +25,20 @@ from .dwg import convert_dwg, find_dwg_converter
 # same point. Kept here as well because a polyline's own closed flag has to be
 # second-guessed at parse time.
 JOIN_TOLERANCE_MM = 0.01
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _detect_gbk_utf8_mojibake(name: str) -> str | None:
+    """Detect UTF-8 bytes decoded as GBK (e.g. '鏍囨敞' -> '标注')."""
+    if not name or name.isascii():
+        return None
+    try:
+        recovered = name.encode("gbk").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return None
+    if recovered != name and _CJK_RE.search(recovered):
+        return recovered
+    return None
 
 
 def _close(a, b, tolerance: float = JOIN_TOLERANCE_MM) -> bool:
@@ -220,6 +235,25 @@ def parse(path: str) -> ParseResult:
         )
         for layer in doc.layers
     ]
+
+    mojibake: list[tuple[str, str]] = []
+    for layer in layers:
+        fixed = _detect_gbk_utf8_mojibake(layer.name)
+        if fixed is not None:
+            mojibake.append((layer.name, fixed))
+    if mojibake:
+        preview = ", ".join(f"{orig}→{fixed}" for orig, fixed in mojibake[:6])
+        more = f" (+{len(mojibake) - 6} more)" if len(mojibake) > 6 else ""
+        checks.append(
+            Check(
+                "dxf.encoding",
+                False,
+                f"{len(mojibake)} layer name(s) are UTF-8 bytes read as GBK: {preview}{more}",
+                severity="warning",
+            )
+        )
+        for orig, fixed in mojibake:
+            notes.append(f"dxf.encoding: {orig}→{fixed}")
 
     # The extent of model-space geometry. Without it `ParsedDrawing.degenerate`
     # answered True for every drawing ever parsed — a property nobody could use.

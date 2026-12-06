@@ -56,6 +56,10 @@ jobs:
       - name: Run the suite
         run: python -m pytest -q
 
+      - name: Assert real-fixture verdicts (CLI and kernel)
+        run: |
+          python -c "from cad_deliver.pipeline import verify_file; from cad_deliver.cli import build_report; from cad_deliver.models import Verdict; sw = verify_file('benchmarks/fixtures/real_sw/part-001.dxf', 'GB_T_TIER1'); acad = verify_file('benchmarks/fixtures/real/PART-001.DXF', 'GB_T_TIER1'); rep = build_report([sw], 'GB_T_TIER1', 'GB_T_TIER1', 'normal', ['benchmarks/fixtures/real_sw/part-001.dxf'], []); assert sw.verdict is Verdict.UNKNOWN, sw.verdict; assert acad.verdict is Verdict.PASS, acad.verdict; assert rep['verdict'] == 'unknown', rep['verdict']; print('real-fixture gate OK:', sw.verdict.value, acad.verdict.value, rep['verdict'])"
+
       # test_packaging.py already asserts that pyproject and __version__ agree and
       # that every classifier is on PyPI's list. This step checks the two things a
       # test cannot: that the entry points were actually installed, and that they

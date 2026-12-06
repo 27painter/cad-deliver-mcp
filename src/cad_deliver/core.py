@@ -40,6 +40,9 @@ SHEET_TOLERANCE_MM = 2.0
 # AC1032 is 2018, and so on.  A .dwg that does not start with AC is not a DWG
 # whatever its name says.
 DWG_VERSIONS = {
+    "AC1009": "R11/12",
+    "AC1012": "R13",
+    "AC1014": "R14",
     "AC1015": "2000",
     "AC1018": "2004",
     "AC1021": "2007",

@@ -28,7 +28,11 @@ def parse(path: str) -> ParseResult:
     try:
         doc = fitz.open(path)
     except Exception as exc:
-        checks.append(Check("pdf.parsed", False, f"PyMuPDF could not read it: {exc}"))
+        # Unreadable PDF means nothing inside it was examined — same reasoning as
+        # dxf.py: do not report "your drawing failed" when the file could not open.
+        checks.append(
+            Check("pdf.parsed", False, f"PyMuPDF could not read it: {exc}", severity="blocked")
+        )
         return ParseResult(drawing=None, checks=checks)
 
     try:

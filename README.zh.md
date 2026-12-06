@@ -112,7 +112,7 @@ src/cad_deliver/
 ├── standards.py       # 半交付模式：取值必须来自 standards.json
 ├── pipeline.py        # 核验内核：一个路径进，一个判定出
 ├── state_machine.py   # STAGED / VERIFIED / COMMITTED + 持久化审计库
-├── server.py          # MCP stdio 接口：3 个工具 + 1 个审计资源
+├── server.py          # MCP stdio 接口：5 个工具 + 1 个审计资源
 ├── rules/             # 可插拔的制图标准规则
 │   ├── base.py        #   BaseStandardRule(ABC) + 注册表
 │   ├── codes.py       #   稳定的机器码（E_… / W_…）
@@ -184,6 +184,28 @@ for result in run_profile(drawing, "GB_T_TIER1"):
 
 ---
 
+## 跨生态对照与复现
+
+`benchmarks/fixtures/real_sw` 保存了用 **SolidWorks 2025** 导出的同一批 15 个零件，与 `benchmarks/fixtures/real`（AutoCAD 2025）在同一套规则与门禁下对比：
+
+```text
+| 来源               | CAD 系统   | n  | PASS | FAIL | UNKNOWN |
+|--------------------|------------|----|------|------|---------|
+| `fixtures/real`    | AutoCAD    | 15 |   15 |    0 |       0 |
+| `fixtures/real_sw` | SolidWorks | 15 |    0 |    2 |      13 |
+```
+
+用发布出去的命令行可直接复现 SolidWorks 这行结果（退出码 `0`=PASS、`1`=FAIL、`2`=UNKNOWN）：
+
+```bash
+python -c "import glob, os, subprocess, sys, tempfile; out=os.path.join(tempfile.gettempdir(), 'sw_check.json'); codes=[subprocess.run([sys.executable, '-m', 'cad_deliver.cli', f, '--profile', 'GB_T_TIER1', '--out', out, '--quiet'], stdout=subprocess.DEVNULL).returncode for f in sorted(glob.glob('benchmarks/fixtures/real_sw/*.dxf'))]; print(f'PASS={codes.count(0)} FAIL={codes.count(1)} UNKNOWN={codes.count(2)}')"
+# -> PASS=0 FAIL=2 UNKNOWN=13
+```
+
+逐文件裁决与总体裁决由 `pipeline.FileVerdict` 单点决定，CLI 与 MCP 共用；`CRITICAL_RULES` 上的规则弃权在两个入口都不会退化为 `PASS`。
+
+---
+
 ## 命令行用法与退出码
 
 ```bash
@@ -244,6 +266,8 @@ python tests/test_rules.py
 * `tests/test_geometry.py` 与 `tests/test_topology.py` —— 包围盒退化、容差吸附的环闭合、图层过滤
 * `tests/test_rules.py` —— 28 个单元测试，全部基于纯内存 `ParsedDrawing` 夹具
 * `tests/test_server.py` —— 端到端 `stage → verify → commit`、SHA-256 篡改拒绝、同名冲突拒绝
+* `tests/test_verdict_aggregation.py` —— 弃权传播（`UNKNOWN`）、未知类型阻断及重名拒绝（CLI 与 MCP）
+* `tests/test_cr_batches.py` —— 损坏 PDF 阻断、多路径暂存、TTL 清理、GBK/UTF-8 编码告警、`dim_text` 去重、单次 STEP 遍历、多页 PDF 与目标路径白名单
 * `tests/test_legacy_compat.py` —— 退出码 `0 / 1 / 2` 与 `LEGACY_COMPAT` 门禁一致性
 * `tests/test_packaging.py` —— 版本一致性，以及 PyPI 会在上传时拒绝的分类器
 
@@ -256,6 +280,8 @@ python tests/test_rules.py
 与论文 *Abstention Is Not a Pass: Pre-Delivery Verification for LLM-Generated CAD Drawings*（Aochen Wang, School of Mechanical Engineering, Liuzhou Institute of Technology）配套的冻结源码、74 项自动化测试、50 题混合基准集、15 件 AutoCAD 2025 / SolidWorks 2025 导出、24 次闭环修复实验与可复现日志，已永久归档于 Zenodo：
 
 - **DOI：** [10.5281/zenodo.24625649](https://doi.org/10.5281/zenodo.24625649)
+
+> **版本口径说明：** Zenodo 归档版为 `v1.0.1` 口径（`benchmarks/results/*.csv`）。`1.1.0` 因尺寸文本规则去重（`drawing.dim_values` 与 `gb.dim_text`）重新冻结了一份快照于 [`benchmarks/results/1.1.0/`](benchmarks/results/1.1.0/)：50 题召回率（`20/20`）、误杀率（`0/30`）、跨生态对照（`15/0/0` 与 `0/2/13`）及消融结果均保持不变，仅尺寸文本不匹配样本的 `counts.errors` 从 `2` 降为 `1`。
 
 ## 许可
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 import builtins
 import logging
 import os
+import re
 import shutil
 import sys
 
@@ -36,12 +37,17 @@ def _print_to_stderr(*args, **kwargs):  # pragma: no cover - trivial shim
 
 builtins.print = _print_to_stderr
 
+_log_level_name = os.environ.get("CAD_DELIVER_LOG_LEVEL", "INFO").upper()
+_log_level = getattr(logging, _log_level_name, logging.INFO)
 logging.basicConfig(
     stream=sys.stderr,
-    level=os.environ.get("CAD_DELIVER_LOG_LEVEL", "INFO").upper(),
+    level=_log_level,
     format="[cad-deliver] %(levelname)s %(message)s",
 )
 log = logging.getLogger("cad_deliver.server")
+logging.getLogger("ezdxf").setLevel(
+    logging.DEBUG if _log_level <= logging.DEBUG else logging.WARNING
+)
 
 # --------------------------------------------------------------------------
 
@@ -82,9 +88,18 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _expand(paths: str | list[str]) -> list[str]:
-    """Accept one file, several files, or a folder, and return the files."""
-    items = [paths] if isinstance(paths, str) else list(paths)
+def _expand(paths: str | list[str], exclude_root: Path | None = None) -> list[str]:
+    """Accept one file, several files, a comma/semicolon list, or a folder."""
+    if isinstance(paths, str):
+        if Path(paths).exists():
+            items = [paths]
+        else:
+            items = [part.strip() for part in re.split(r"[,;]", paths) if part.strip()]
+            if not items:
+                items = [paths]
+    else:
+        items = list(paths)
+
     out: list[str] = []
     for item in items:
         target = Path(item)
@@ -94,8 +109,35 @@ def _expand(paths: str | list[str]) -> list[str]:
             out.append(str(target))
         else:
             raise FileNotFoundError(f"nothing at {item}")
-    # Never stage our own bookkeeping.
-    return [p for p in out if ".deliver-staging" not in p.replace("\\", "/")]
+
+    resolved_exclude = exclude_root.resolve() if exclude_root is not None else None
+    filtered: list[str] = []
+    for p in out:
+        if ".deliver-staging" in p.replace("\\", "/"):
+            continue
+        if resolved_exclude is not None and Path(p).resolve().is_relative_to(resolved_exclude):
+            continue
+        filtered.append(p)
+    return filtered
+
+
+def _check_allowed_target(target: Path) -> dict[str, Any] | None:
+    """Enforce CAD_DELIVER_ALLOWED_TARGETS (; separated) when configured."""
+    raw = os.environ.get("CAD_DELIVER_ALLOWED_TARGETS", "").strip()
+    if not raw:
+        return None
+    roots = [Path(entry.strip()).resolve() for entry in raw.split(";") if entry.strip()]
+    if not roots:
+        return None
+    resolved = target.resolve()
+    if any(resolved.is_relative_to(root) for root in roots):
+        return None
+    return {
+        "ok": False,
+        "code": "E_TARGET_NOT_ALLOWED",
+        "reason": f"target_dir {resolved} is outside CAD_DELIVER_ALLOWED_TARGETS",
+        "allowed": [str(r) for r in roots],
+    }
 
 
 def _atomic_place(source: Path, destination: Path) -> None:
@@ -127,16 +169,20 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         ) from exc
 
     store = store or StagingStore(os.environ.get("CAD_DELIVER_STAGING"))
+    expired = store.expire_old()
+    if expired:
+        log.info("expired %d stale staging record(s) past TTL", len(expired))
     mcp = FastMCP(SERVER_NAME, instructions=INSTRUCTIONS)
 
     @mcp.tool()
-    def deliver_stage(paths: str, profile: str = DEFAULT_PROFILE) -> dict[str, Any]:
+    def deliver_stage(paths: str | list[str], profile: str = DEFAULT_PROFILE) -> dict[str, Any]:
         """Copy files into a staging area and record their SHA-256.
 
-        `paths` is a file, a folder, or a comma-separated list. `profile` chooses
-        the standard rule set used later by deliver_verify: GB_T_TIER1 (default),
-        ISO_216_TIER1, or LEGACY_COMPAT (no standard rules, file checks only).
-        Nothing is judged here — this only records what is being delivered.
+        `paths` is a file, a folder, a comma/semicolon-separated list, or a list
+        of paths. `profile` chooses the standard rule set used later by
+        deliver_verify: GB_T_TIER1 (default), ISO_216_TIER1, or LEGACY_COMPAT
+        (no standard rules, file checks only). Nothing is judged here — this
+        only records what is being delivered.
         """
         if profile not in available_profiles():
             return {
@@ -147,7 +193,7 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             }
 
         try:
-            files = _expand(paths)
+            files = _expand(paths, exclude_root=store.root)
         except FileNotFoundError as exc:
             return {"ok": False, "code": "E_NO_INPUT", "reason": str(exc)}
 
@@ -384,6 +430,9 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             }
 
         target = Path(target_dir)
+        target_err = _check_allowed_target(target)
+        if target_err is not None:
+            return target_err
         try:
             target.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -429,6 +478,7 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         record.reason = None
         record.touch(f"committed {len(placed)} file(s) to {target}")
         store.save(record)
+        store.purge_files(staging_id)
 
         log.info("commit %s -> %s (%d file(s))", staging_id, target, len(placed))
         return {
@@ -438,6 +488,42 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             "target_dir": str(target.resolve()),
             "committed": placed,
             "committed_at": _now(),
+        }
+
+    @mcp.tool()
+    def deliver_list(include_expired: bool = False) -> dict[str, Any]:
+        """List staging records in the store (non-expired by default)."""
+        store.expire_old()
+        records = store.list_records(include_expired=include_expired)
+        items = [
+            {
+                "id": r.staging_id,
+                "staging_id": r.staging_id,
+                "state": r.state,
+                "profile": r.profile,
+                "created_at": r.created_at,
+                "verdict": r.verdict,
+                "files": [f.name for f in r.files],
+            }
+            for r in records
+        ]
+        return {"ok": True, "count": len(items), "records": items}
+
+    @mcp.tool()
+    def deliver_abort(staging_id: str) -> dict[str, Any]:
+        """Cancel a staging record, mark it EXPIRED, and delete its staged files."""
+        try:
+            record = store.abort(staging_id)
+        except (KeyError, json.JSONDecodeError):
+            return {"ok": False, "code": "E_UNKNOWN_STAGING", "reason": f"no staging record {staging_id}"}
+        except ValueError as exc:
+            return {"ok": False, "code": "E_ALREADY_COMMITTED", "reason": str(exc)}
+        log.info("aborted %s", staging_id)
+        return {
+            "ok": True,
+            "staging_id": record.staging_id,
+            "state": record.state,
+            "reason": record.reason,
         }
 
     @mcp.resource("deliver://audit/{staging_id}")

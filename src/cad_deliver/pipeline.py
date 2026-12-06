@@ -26,7 +26,7 @@ from .geometry import dxf_checks, model_checks, pdf_checks, review_checks, step_
 from .models import Check, ParsedDrawing, Severity, Verdict
 from .parsers import dxf as dxf_parser
 from .parsers import pdf as pdf_parser
-from .rules import DEFAULT_PROFILE, RuleResult, run_profile
+from .rules import DEFAULT_PROFILE, PROFILES, RuleResult, run_profile
 
 
 def classify(path: str) -> str | None:
@@ -144,10 +144,16 @@ class FileVerdict:
 
     def fixes(self) -> list[str]:
         """Concrete actions, most blocking first. Not "please check"."""
+        out: list[str] = []
+        if self.crashed:
+            out.append(
+                f"verification could not read or process {os.path.basename(self.path)} "
+                f"({self.crashed}); confirm the file exists, is readable, and retry"
+            )
         blocking = [
             fix_for(c) for c in self.checks if not c.ok and c.severity == Severity.ERROR.value
         ]
-        out = [fix for fix in blocking if fix]
+        out.extend(fix for fix in blocking if fix)
         out += [r.fix for r in self.rules if not r.ok and r.fix and r.applicable]
         # Keep the order, drop duplicates: two failures often share one action.
         seen: set[str] = set()
@@ -208,37 +214,51 @@ class DeliveryVerdict:
 # ---------------------------------------------------------------- one file
 
 
-def verify_file(path: str | os.PathLike, profile: str = DEFAULT_PROFILE) -> FileVerdict:
+def verify_file(
+    path: str | os.PathLike,
+    profile: str = DEFAULT_PROFILE,
+    delivery_mode: str = "normal",
+) -> FileVerdict:
     """Read one file and judge it. Never raises: a crash becomes a failed check."""
     path = str(path)
     kind = classify(path) or "other"
-    size = os.path.getsize(path)
-    verdict = FileVerdict(path=os.path.abspath(path), kind=kind, bytes=size, sha256=sha256(path))
-
-    if kind == "other":
-        verdict.checks.append(
-            Check(
-                "file.kind",
-                False,
-                "unsupported type, nothing was inspected",
-                severity=Severity.BLOCKED.value,
-            )
-        )
-        return verdict
-
-    minimum = MIN_BYTES.get(kind, 1)
-    verdict.checks.append(
-        Check("file.size", size >= minimum, f"{size} bytes (minimum {minimum})")
-    )
+    verdict = FileVerdict(path=os.path.abspath(path), kind=kind, bytes=0, sha256="")
 
     try:
+        size = os.path.getsize(path)
+        verdict.bytes = size
+        verdict.sha256 = sha256(path)
+
+        if kind == "other":
+            verdict.checks.append(
+                Check(
+                    "file.kind",
+                    False,
+                    "unsupported type, nothing was inspected",
+                    severity=Severity.BLOCKED.value,
+                )
+            )
+            return verdict
+
+        minimum = MIN_BYTES.get(kind, 1)
+        verdict.checks.append(
+            Check("file.size", size >= minimum, f"{size} bytes (minimum {minimum})")
+        )
+
         drawing: ParsedDrawing | None = None
         if kind == "drawing":
             outcome = dxf_parser.parse(path)
             verdict.checks.extend(outcome.checks)
             drawing = outcome.drawing
             if drawing is not None:
-                verdict.checks.extend(dxf_checks.check_drawing(drawing))
+                has_dim_text_rule = "gb.dim_text" in PROFILES.get(profile, ())
+                verdict.checks.extend(
+                    dxf_checks.check_drawing(
+                        drawing,
+                        delivery_mode=delivery_mode,
+                        check_dim_values=not has_dim_text_rule,
+                    )
+                )
         elif kind == "pdf":
             outcome = pdf_parser.parse(path)
             verdict.checks.extend(outcome.checks)
@@ -274,8 +294,12 @@ def verify_file(path: str | os.PathLike, profile: str = DEFAULT_PROFILE) -> File
 # ---------------------------------------------------------------- many files
 
 
-def verify_paths(paths: list[str] | list[os.PathLike], profile: str = DEFAULT_PROFILE) -> DeliveryVerdict:
-    files = [verify_file(path, profile) for path in paths]
+def verify_paths(
+    paths: list[str] | list[os.PathLike],
+    profile: str = DEFAULT_PROFILE,
+    delivery_mode: str = "normal",
+) -> DeliveryVerdict:
+    files = [verify_file(path, profile, delivery_mode=delivery_mode) for path in paths]
     notes: list[str] = []
 
     if not files:

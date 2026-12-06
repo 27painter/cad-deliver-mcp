@@ -1,0 +1,533 @@
+{
+  "profile": "GB_T_TIER1",
+  "by_kind": {
+    "compliant": 30,
+    "defective": 20
+  },
+  "scale": {
+    "real": 15,
+    "generated": 15,
+    "mutated": 20,
+    "compliant": 30,
+    "model_export": 0,
+    "total": 50,
+    "complete_50": true
+  },
+  "tasks": [
+    {
+      "name": "gen_01_a4_portrait",
+      "path": "fixtures/gen/gen_01_a4_portrait.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_02_a4_landscape",
+      "path": "fixtures/gen/gen_02_a4_landscape.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_03_a3_portrait",
+      "path": "fixtures/gen/gen_03_a3_portrait.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_04_a3_landscape",
+      "path": "fixtures/gen/gen_04_a3_landscape.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_05_a2_portrait",
+      "path": "fixtures/gen/gen_05_a2_portrait.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_06_a2_landscape",
+      "path": "fixtures/gen/gen_06_a2_landscape.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_07_a1_portrait",
+      "path": "fixtures/gen/gen_07_a1_portrait.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_08_a1_landscape",
+      "path": "fixtures/gen/gen_08_a1_landscape.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_09_a0_portrait",
+      "path": "fixtures/gen/gen_09_a0_portrait.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_10_a0_landscape",
+      "path": "fixtures/gen/gen_10_a0_landscape.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_11_a3_tol_plus",
+      "path": "fixtures/gen/gen_11_a3_tol_plus.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_12_a4_tol_minus",
+      "path": "fixtures/gen/gen_12_a4_tol_minus.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_13_a3_flag_off",
+      "path": "fixtures/gen/gen_13_a3_flag_off.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_14_a2_tol_plus",
+      "path": "fixtures/gen/gen_14_a2_tol_plus.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "gen_15_a1_flag_off",
+      "path": "fixtures/gen/gen_15_a1_flag_off.dxf",
+      "kind": "compliant",
+      "group": "gen",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": ""
+    },
+    {
+      "name": "PART-001",
+      "path": "fixtures/real/PART-001.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-002",
+      "path": "fixtures/real/PART-002.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-003",
+      "path": "fixtures/real/PART-003.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-004",
+      "path": "fixtures/real/PART-004.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-005",
+      "path": "fixtures/real/PART-005.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-006",
+      "path": "fixtures/real/PART-006.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-007",
+      "path": "fixtures/real/PART-007.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-008",
+      "path": "fixtures/real/PART-008.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-009",
+      "path": "fixtures/real/PART-009.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-010",
+      "path": "fixtures/real/PART-010.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-011",
+      "path": "fixtures/real/PART-011.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-012",
+      "path": "fixtures/real/PART-012.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-013",
+      "path": "fixtures/real/PART-013.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-014",
+      "path": "fixtures/real/PART-014.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "PART-015",
+      "path": "fixtures/real/PART-015.DXF",
+      "kind": "compliant",
+      "group": "real",
+      "profile": "GB_T_TIER1",
+      "defect_class": "",
+      "expected_code": "",
+      "expected_layer": "",
+      "note": ""
+    },
+    {
+      "name": "mut_01_bbox_point",
+      "path": "fixtures/mutated/mut_01_bbox_point.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "degenerate bbox",
+      "expected_code": "E_BBOX_DEGENERATE",
+      "expected_layer": "geometry",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_02_bbox_point",
+      "path": "fixtures/mutated/mut_02_bbox_point.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "degenerate bbox",
+      "expected_code": "E_BBOX_DEGENERATE",
+      "expected_layer": "geometry",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_03_bbox_point",
+      "path": "fixtures/mutated/mut_03_bbox_point.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "degenerate bbox",
+      "expected_code": "E_BBOX_DEGENERATE",
+      "expected_layer": "geometry",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_04_bbox_point",
+      "path": "fixtures/mutated/mut_04_bbox_point.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "degenerate bbox",
+      "expected_code": "E_BBOX_DEGENERATE",
+      "expected_layer": "geometry",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_05_profile_open",
+      "path": "fixtures/mutated/mut_05_profile_open.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "open profile",
+      "expected_code": "E_PROFILE_OPEN",
+      "expected_layer": "standard",
+      "profile": "PROFILE_CLOSURE"
+    },
+    {
+      "name": "mut_06_profile_open",
+      "path": "fixtures/mutated/mut_06_profile_open.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "open profile",
+      "expected_code": "E_PROFILE_OPEN",
+      "expected_layer": "standard",
+      "profile": "PROFILE_CLOSURE"
+    },
+    {
+      "name": "mut_07_profile_open",
+      "path": "fixtures/mutated/mut_07_profile_open.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "open profile",
+      "expected_code": "E_PROFILE_OPEN",
+      "expected_layer": "standard",
+      "profile": "PROFILE_CLOSURE"
+    },
+    {
+      "name": "mut_08_profile_open",
+      "path": "fixtures/mutated/mut_08_profile_open.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "open profile",
+      "expected_code": "E_PROFILE_OPEN",
+      "expected_layer": "standard",
+      "profile": "PROFILE_CLOSURE"
+    },
+    {
+      "name": "mut_09_sheet_size",
+      "path": "fixtures/mutated/mut_09_sheet_size.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "non-standard sheet",
+      "expected_code": "E_SHEET_SIZE",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_10_sheet_size",
+      "path": "fixtures/mutated/mut_10_sheet_size.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "non-standard sheet",
+      "expected_code": "E_SHEET_SIZE",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_11_sheet_size",
+      "path": "fixtures/mutated/mut_11_sheet_size.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "non-standard sheet",
+      "expected_code": "E_SHEET_SIZE",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_12_sheet_size",
+      "path": "fixtures/mutated/mut_12_sheet_size.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "non-standard sheet",
+      "expected_code": "E_SHEET_SIZE",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_13_titleblock_gone",
+      "path": "fixtures/mutated/mut_13_titleblock_gone.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "missing title block",
+      "expected_code": "E_TITLE_BLOCK",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_14_titleblock_gone",
+      "path": "fixtures/mutated/mut_14_titleblock_gone.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "missing title block",
+      "expected_code": "E_TITLE_BLOCK",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_15_titleblock_blank",
+      "path": "fixtures/mutated/mut_15_titleblock_blank.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "missing title block",
+      "expected_code": "E_TITLE_BLOCK_BLANK",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_16_titleblock_blank",
+      "path": "fixtures/mutated/mut_16_titleblock_blank.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "missing title block",
+      "expected_code": "E_TITLE_BLOCK_BLANK",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_17_dim_wrong_layer",
+      "path": "fixtures/mutated/mut_17_dim_wrong_layer.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "dimension on wrong layer",
+      "expected_code": "E_DIM_ON_WRONG_LAYER",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_18_dim_wrong_layer",
+      "path": "fixtures/mutated/mut_18_dim_wrong_layer.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "dimension on wrong layer",
+      "expected_code": "E_DIM_ON_WRONG_LAYER",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_19_contour_on_zero",
+      "path": "fixtures/mutated/mut_19_contour_on_zero.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "outline on layer 0",
+      "expected_code": "E_CONTOUR_ON_ZERO",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    },
+    {
+      "name": "mut_20_contour_on_zero",
+      "path": "fixtures/mutated/mut_20_contour_on_zero.dxf",
+      "kind": "defective",
+      "group": "mutated",
+      "defect_class": "outline on layer 0",
+      "expected_code": "E_CONTOUR_ON_ZERO",
+      "expected_layer": "standard",
+      "profile": "GB_T_TIER1"
+    }
+  ]
+}

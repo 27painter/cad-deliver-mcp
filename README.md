@@ -101,7 +101,7 @@ src/cad_deliver/
 ├── standards.py       # Half-delivery profile: values validated against standards.json
 ├── pipeline.py        # Verification kernel: one path in, one verdict out
 ├── state_machine.py   # STAGED / VERIFIED / COMMITTED + persistent audit store
-├── server.py          # MCP stdio surface: 3 tools + 1 audit resource
+├── server.py          # MCP stdio surface: 5 tools + 1 audit resource
 ├── rules/             # Pluggable drafting standard rules
 │   ├── base.py        #   BaseStandardRule(ABC) + registry
 │   ├── codes.py       #   Stable machine codes (E_… / W_…)
@@ -230,6 +230,15 @@ through its own API (`scripts/batch_export_sw.py`). Same gate, same rules:
 | `fixtures/real_sw`| SolidWorks | 15 |    0 |    2 |      13 |
 ```
 
+Reproduce the SolidWorks row with the published CLI (`0` = `PASS`, `1` = `FAIL`, `2` = `UNKNOWN`):
+
+```bash
+python -c "import glob, os, subprocess, sys, tempfile; out=os.path.join(tempfile.gettempdir(), 'sw_check.json'); codes=[subprocess.run([sys.executable, '-m', 'cad_deliver.cli', f, '--profile', 'GB_T_TIER1', '--out', out, '--quiet'], stdout=subprocess.DEVNULL).returncode for f in sorted(glob.glob('benchmarks/fixtures/real_sw/*.dxf'))]; print(f'PASS={codes.count(0)} FAIL={codes.count(1)} UNKNOWN={codes.count(2)}')"
+# -> PASS=0 FAIL=2 UNKNOWN=13
+```
+
+Per-file verdicts and overall delivery verdicts are decided from a single source of truth (`pipeline.FileVerdict`), shared by both the CLI and the MCP server — an abstention on a `CRITICAL_RULES` dimension never degrades to `PASS` on either surface.
+
 **A SolidWorks DXF cannot be judged by a drafting-standard gate, and that is not a
 defect in either side.** Its export carries no sheet format, writes every entity on
 layer `0`, and gives the model space a plot-setting paper size. Three of the five
@@ -327,7 +336,7 @@ python scripts/render_dxf_png.py          # 65 PNGs into benchmarks/renders/
 python scripts/eval_autocad_dws.py        # .dws reach, baseline_dws.csv
 python benchmarks/eval_vlm.py             # needs VLM_BASE/VLM_KEY/VLM_MODEL
 python benchmarks/score_vlm.py            # reason-matching against the injected defect
-python -m pytest tests/ -q                # 74 tests
+python -m pytest tests/ -q                # 96 tests
 ```
 
 No exported DXF is post-processed by this project. What lands in `fixtures/` is what
@@ -390,6 +399,8 @@ Individual test suites:
 * `tests/test_geometry.py` & `tests/test_topology.py` — Bounding-box degeneracy, tolerance-snapped ring closure, and layer filtering
 * `tests/test_rules.py` — 28 unit tests over pure in-memory `ParsedDrawing` fixtures
 * `tests/test_server.py` — End-to-end `stage → verify → commit`, SHA-256 tamper rejection, and collision refusal
+* `tests/test_verdict_aggregation.py` — Abstention propagation (`UNKNOWN`), unsupported files, and duplicate-filename refusal across CLI and MCP
+* `tests/test_cr_batches.py` — Corrupt PDF blocking, multi-path staging, TTL cleanup, GBK/UTF-8 mojibake warning, deduplicated `dim_text`, single-pass STEP, multi-page PDF, and target allowlist
 * `tests/test_legacy_compat.py` — Exit codes `0 / 1 / 2` and `LEGACY_COMPAT` gating parity
 * `tests/test_packaging.py` — Version consistency and classifiers that PyPI would reject at upload time
 
@@ -402,6 +413,8 @@ Individual test suites:
 The frozen source code, 74-test suite, 50-drawing hybrid benchmark, 15-part AutoCAD 2025 / SolidWorks 2025 exports, 24 closed-loop repair runs, and reproducibility logs accompanying our paper (*Abstention Is Not a Pass: Pre-Delivery Verification for LLM-Generated CAD Drawings*, Aochen Wang, School of Mechanical Engineering, Liuzhou Institute of Technology) are permanently archived on Zenodo:
 
 - **DOI:** [10.5281/zenodo.24625649](https://doi.org/10.5281/zenodo.24625649)
+
+> **Version note:** The Zenodo archive (`v1.0.1`) freezes the paper's original numbers in `benchmarks/results/*.csv`. The `1.1.0` re-verified snapshot lives separately in [`benchmarks/results/1.1.0/`](benchmarks/results/1.1.0/): all 50-task recall (`20/20`), false-positive (`0/30`), cross-ecosystem (`15/0/0` & `0/2/13`), and leave-one-out ablation numbers are unchanged; only per-file `counts.errors` on dimension-text mismatch samples drops from `2` to `1` after deduplicating `drawing.dim_values` and `gb.dim_text`.
 
 ## License
 

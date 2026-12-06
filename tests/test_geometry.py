@@ -192,6 +192,13 @@ def test_overridden_dimension_cases_and_overlap():
     assert not checks["drawing.dim_overlap"].ok
     assert "1 pair(s)" in checks["drawing.dim_overlap"].detail
 
+    from cad_deliver.rules import run_profile
+
+    rule_hits = [r for r in run_profile(drawing, "GB_T_TIER1") if r.code == "E_DIM_TEXT_MISMATCH"]
+    assert len(rule_hits) == 1 and not rule_hits[0].ok
+    assert "1 of 1 overridden dimension text(s) disagree" in rule_hits[0].detail
+    assert "handle A1: text says 80, geometry measures 100" in rule_hits[0].detail
+
 
 def test_cjk_font_warning_when_latin_only():
     drawing = _valid_drawing()
@@ -257,7 +264,7 @@ def test_pdf_checks_in_memory():
     zero_checks = _by_id(check_pdf(empty_pages))
     assert not zero_checks["pdf.pages"].ok
 
-    # Text on page 2 only: page 1 still fails pdf.text, and non-ISO page fails pdf.sheet
+    # Text on page 2 only: pdf.text passes across pages, while non-ISO page 1 fails pdf.sheet
     page2_only = ParsedDrawing(
         fmt="pdf",
         source_path="memory://p2.pdf",
@@ -269,7 +276,17 @@ def test_pdf_checks_in_memory():
     )
     p2_checks = _by_id(check_pdf(page2_only))
     assert not p2_checks["pdf.sheet"].ok and "not an ISO A-series sheet" in p2_checks["pdf.sheet"].detail
-    assert not p2_checks["pdf.text"].ok and "no text layer" in p2_checks["pdf.text"].detail
+    assert p2_checks["pdf.text"].ok and "1/2 page(s)" in p2_checks["pdf.text"].detail
+
+    # Single-page PDF without extractable text still fails pdf.text
+    blank_pdf = ParsedDrawing(
+        fmt="pdf",
+        source_path="memory://blank.pdf",
+        layouts=[LayoutInfo(name="page-1", paper_width=420.0, paper_height=297.0, entity_count=0)],
+        texts=[],
+    )
+    blank_checks = _by_id(check_pdf(blank_pdf))
+    assert not blank_checks["pdf.text"].ok and "no text layer" in blank_checks["pdf.text"].detail
 
 
 def test_no_cad_libraries_imported():

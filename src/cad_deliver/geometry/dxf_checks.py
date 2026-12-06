@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from ..core import SHEETS, SHEET_TOLERANCE_MM
-from ..models import Check, ParsedDrawing, Severity
+from ..models import Check, ParsedDrawing, Severity, analyse_dim_texts
 
 
 _UNIT_NAMES = {0: "unitless", 1: "inch", 4: "mm", 5: "cm", 6: "m"}
@@ -21,12 +21,16 @@ _TITLE_HINT = (
     "title",
 )
 _SCALE_PATTERN = re.compile(r"(?:比例|SCALE)\s*[:：]?\s*([0-9]+\s*[:：]\s*[0-9]+)", re.I)
-_NUMBER_RE = re.compile(r"-?\d+(?:[.,]\d+)?")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _GB_FONT_RE = re.compile(r"(fangsong|simsun|simhei|song|kai|msyh|yahei)", re.I)
 
 
-def check_drawing(drawing: ParsedDrawing) -> list[Check]:
+def check_drawing(
+    drawing: ParsedDrawing,
+    delivery_mode: str | None = None,
+    *,
+    check_dim_values: bool = True,
+) -> list[Check]:
     """Run generic drawing checks on an already-parsed `ParsedDrawing`."""
     checks: list[Check] = []
 
@@ -48,11 +52,14 @@ def check_drawing(drawing: ParsedDrawing) -> list[Check]:
     )
 
     layer_names = [layer.name for layer in drawing.layers]
+    occupied_layers = [layer.name for layer in drawing.layers if layer.entity_count > 0]
     checks.append(
         Check(
             "drawing.layers",
-            len(layer_names) > 0,
-            f"{len(layer_names)} layers: {', '.join(sorted(layer_names)[:8])}",
+            len(occupied_layers) > 0,
+            f"{len(layer_names)} layers ({len(occupied_layers)} occupied): {', '.join(sorted(layer_names)[:8])}"
+            if occupied_layers
+            else f"{len(layer_names)} layer(s) declared, none occupied by model-space entities",
         )
     )
 
@@ -195,81 +202,53 @@ def check_drawing(drawing: ParsedDrawing) -> list[Check]:
         )
     )
 
-    # A dimension whose text disagrees with the geometry is worse than a missing
-    # dimension: the drawing names a number the part does not have, and it looks
-    # authoritative while doing it. Only an overridden text can disagree — "<>"
-    # and an empty string both make the application print the measured value, so
-    # there is nothing to compare there.
-    mismatched = []
-    compared = 0
-    skipped_factor = 0
-    for dim in model_dims:
-        if not dim.text_is_overridden:
-            continue
-        if dim.kind in (2, 5, 6):  # angular and ordinate report other quantities
-            continue
-        if dim.measurement is None:
-            continue
-        # With a measurement factor in play the printed value is the geometry
-        # times that factor, and there is no way to tell from the file alone
-        # whether a disagreement is a wrong text or a wrong factor. Say so and
-        # leave it to drawing.scale, which already reports the factor.
-        if abs(dim.dimlfac - 1.0) > 1e-9:
-            skipped_factor += 1
-            continue
-        expected = dim.measurement
-        cleaned = dim.text.replace("%%c", "").replace("%%C", "")
-        numbers = _NUMBER_RE.findall(cleaned)
-        if not numbers:
-            continue
-        try:
-            shown = float(numbers[0].replace(",", "."))
-        except ValueError:
-            continue
-        compared += 1
-        tolerance = max(0.01, abs(expected) * 0.002)
-        if abs(shown - expected) > tolerance:
-            mismatched.append((dim.handle, shown, expected))
+    # Shared analysis from models.analyse_dim_texts. When the active profile
+    # includes `gb.dim_text`, that rule owns the ERROR verdict so the same defect
+    # is never counted twice; when it does not (e.g. LEGACY_COMPAT), the
+    # geometry check reports the mismatch directly.
+    analysis = analyse_dim_texts(drawing.dimensions)
     factor_note = (
-        f"; {skipped_factor} more skipped because their style has a dimlfac other than 1"
-        if skipped_factor
+        f"; {analysis.skipped_factor} more skipped because their style has a dimlfac other than 1"
+        if analysis.skipped_factor
         else ""
     )
-    # Same reasoning as gb.dim_text: a scaled view multiplies every dimension by one
-    # factor, while a hand-edited text is a one-off. When the ratios agree the sheet
-    # is scaled, and the printed values state model dimensions - not a disagreement.
-    if mismatched:
-        ratios = [shown / measured for _, shown, measured in mismatched if measured]
-        if ratios:
-            mean_ratio = sum(ratios) / len(ratios)
-            spread = (
-                max(abs(r - mean_ratio) for r in ratios) / abs(mean_ratio) if mean_ratio else 1.0
-            )
-            if spread < 0.01 and abs(mean_ratio - 1.0) > 0.01 and len(ratios) > 1:
-                checks.append(
-                    Check(
-                        "drawing.dim_values",
-                        True,
-                        f"{len(ratios)} overridden dimension text(s) all read "
-                        f"{mean_ratio:.4g}x the measured length, so the view is scaled "
-                        "and the text states model values",
-                        severity="warning",
-                    )
+    if not check_dim_values:
+        checks.append(
+            Check(
+                "drawing.dim_values",
+                True,
+                (
+                    f"{analysis.compared} overridden dimension text(s) passed to rule evaluation"
+                    if analysis.compared
+                    else "no dimension text was overridden, so every value comes from the geometry"
                 )
-                mismatched = []
-
-    if mismatched:
+                + factor_note,
+                severity="warning",
+            )
+        )
+    elif analysis.scale_ratio is not None:
+        checks.append(
+            Check(
+                "drawing.dim_values",
+                True,
+                f"{analysis.scaled_count} overridden dimension text(s) all read "
+                f"{analysis.scale_ratio:.4g}x the measured length, so the view is scaled "
+                "and the text states model values",
+                severity="warning",
+            )
+        )
+    elif analysis.mismatched:
         preview = "; ".join(
             f"handle {handle}: text says {shown:g}, geometry measures {measured:g}"
-            for handle, shown, measured in mismatched[:4]
+            for handle, shown, measured in analysis.mismatched[:4]
         )
-        more = f" (+{len(mismatched) - 4} more)" if len(mismatched) > 4 else ""
+        more = f" (+{len(analysis.mismatched) - 4} more)" if len(analysis.mismatched) > 4 else ""
         checks.append(
             Check(
                 "drawing.dim_values",
                 False,
-                f"{len(mismatched)} of {compared} overridden dimension text(s) disagree with the geometry: "
-                f"{preview}{more}{factor_note}",
+                f"{len(analysis.mismatched)} of {analysis.compared} overridden dimension text(s) "
+                f"disagree with the geometry: {preview}{more}{factor_note}",
             )
         )
     else:
@@ -278,8 +257,8 @@ def check_drawing(drawing: ParsedDrawing) -> list[Check]:
                 "drawing.dim_values",
                 True,
                 (
-                    f"{compared} overridden dimension text(s), all within 0.2% of the measured geometry"
-                    if compared
+                    f"{analysis.compared} overridden dimension text(s), all within 0.2% of the measured geometry"
+                    if analysis.compared
                     else "no dimension text was overridden, so every value comes from the geometry"
                 )
                 + factor_note,
@@ -340,10 +319,11 @@ def check_drawing(drawing: ParsedDrawing) -> list[Check]:
         )
     )
 
-    # The delivery profile is a CLI decision, not a property of the drawing, so
-    # it is read from the module that owns it rather than passed down the stack.
+    # The delivery mode is an entry-point decision passed down explicitly;
+    # fall back to `standards.PROFILE` only for direct legacy callers.
     from .. import standards
 
-    if standards.PROFILE == "half":
+    mode = delivery_mode if delivery_mode is not None else standards.PROFILE
+    if mode == "half":
         checks.extend(standards.check_standards(drawing))
     return checks

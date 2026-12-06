@@ -13,8 +13,10 @@ fails the build if one does.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import Enum
+from math import isclose
 from typing import Literal
 
 
@@ -174,6 +176,83 @@ class DimInfo:
     def kind(self) -> int:
         """Dimension type without the flag bits."""
         return self.dimtype & 7
+
+
+_DIM_NUMBER_RE = re.compile(r"-?\d+(?:[.,]\d+)?")
+_NON_LINEAR_DIM_KINDS = (2, 5, 6)
+DIM_RELATIVE_TOLERANCE = 0.002
+DIM_ABSOLUTE_TOLERANCE_MM = 0.01
+STANDARD_DRAWING_SCALES = (0.1, 0.2, 0.25, 0.5, 2.0, 4.0, 5.0, 10.0)
+
+
+@dataclass
+class DimTextAnalysis:
+    """Shared comparison of overridden dimension texts against geometry."""
+
+    compared: int
+    skipped_factor: int
+    mismatched: list[tuple[str, float, float]] = field(default_factory=list)
+    scale_ratio: float | None = None
+    scaled_count: int = 0
+
+
+def analyse_dim_texts(dimensions: list[DimInfo]) -> DimTextAnalysis:
+    """Compare overridden model-space dimension texts against measured values."""
+    compared = 0
+    skipped_factor = 0
+    mismatched: list[tuple[str, float, float]] = []
+
+    for dim in dimensions:
+        if dim.space != "model" or not dim.text_is_overridden:
+            continue
+        if dim.kind in _NON_LINEAR_DIM_KINDS or dim.measurement is None:
+            continue
+        if abs(dim.dimlfac - 1.0) > 1e-9:
+            skipped_factor += 1
+            continue
+
+        cleaned = (
+            dim.text.replace("<>", "")
+            .replace("%%c", "")
+            .replace("%%C", "")
+            .replace("±", "")
+        )
+        numbers = _DIM_NUMBER_RE.findall(cleaned)
+        if not numbers:
+            continue
+        try:
+            shown = float(numbers[0].replace(",", "."))
+        except ValueError:
+            continue
+
+        expected = dim.measurement
+        tolerance = max(DIM_ABSOLUTE_TOLERANCE_MM, abs(expected) * DIM_RELATIVE_TOLERANCE)
+        compared += 1
+        if abs(shown - expected) > tolerance:
+            mismatched.append((dim.handle, shown, expected))
+
+    if mismatched:
+        ratios = [shown / expected for _, shown, expected in mismatched if expected]
+        if ratios:
+            mean = sum(ratios) / len(ratios)
+            spread = max(abs(r - mean) for r in ratios) / abs(mean) if mean else 1.0
+            single_is_scale = len(ratios) == 1 and any(
+                isclose(mean, s, rel_tol=0.01) for s in STANDARD_DRAWING_SCALES
+            )
+            if spread < 0.01 and abs(mean - 1.0) > 0.01 and (len(ratios) > 1 or single_is_scale):
+                return DimTextAnalysis(
+                    compared=compared,
+                    skipped_factor=skipped_factor,
+                    mismatched=[],
+                    scale_ratio=mean,
+                    scaled_count=len(ratios),
+                )
+
+    return DimTextAnalysis(
+        compared=compared,
+        skipped_factor=skipped_factor,
+        mismatched=mismatched,
+    )
 
 
 @dataclass

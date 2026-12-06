@@ -9,6 +9,74 @@ Version `1.0.0` is the first release where every number quoted in the README can
 be reproduced from a file committed to this repository. Earlier releases could
 not make that claim, which is the whole point of the project.
 
+## [1.1.0] — 2026-12-06
+
+### Added
+
+- **Staging management tools:** `deliver_list` and `deliver_abort` MCP tools
+  (`state_machine.list_records`, `state_machine.abort`) to inspect active
+  staging records or cancel uncommitted deliveries and clean up staged files.
+- **Commit target allowlist:** `CAD_DELIVER_ALLOWED_TARGETS` (`;` separated)
+  restricts `deliver_commit` destinations, returning `E_TARGET_NOT_ALLOWED`
+  without writing any file when out of bounds.
+- **Double-encoded layer warning (`dxf.encoding`):** `parsers/dxf.py` detects
+  UTF-8 layer names misdecoded under GBK (`$DWGCODEPAGE = ANSI_936`, e.g.
+  `鏍囨敞→标注`), emitting a warning check and recording the recovered names in
+  `notes` without mutating layer names (15/15 SolidWorks exports flagged, 0/15
+  AutoCAD exports flagged).
+- **CI real-fixture gate & `1.1.0` benchmark snapshot:** `.github/workflows/verify.yml`
+  asserts `real_sw/part-001.dxf` (`UNKNOWN`) and `real/PART-001.DXF` (`PASS`)
+  on every push/PR; `benchmarks/results/1.1.0/` freezes the post-deduplication
+  benchmark tables alongside `tests/test_cr_batches.py`.
+
+### Changed
+
+- **Single shared dimension-text analysis (`models.analyse_dim_texts`):**
+  Deduplicated the overridden-dimension text comparison shared by
+  `geometry/dxf_checks.py` and `rules/gb/dim_text.py`. Under profiles that
+  include `gb.dim_text` (`GB_T_TIER1`), the rule is the sole error emitter
+  (`counts.errors` drops from 2 to 1 on mismatch samples, and single
+  standard-scale views no longer contradict across layers), while
+  `LEGACY_COMPAT` and `GEOMETRY_ONLY` keep full `drawing.dim_values` error
+  gating.
+- **Explicit `delivery_mode` threading:** Replaced mutable global
+  `standards.PROFILE` assignment in `cli.py` with an explicit `delivery_mode`
+  parameter on `pipeline.verify_file()`, `pipeline.verify_paths()`, and
+  `dxf_checks.check_drawing()`.
+- **Single-pass STEP inspection:** Combined `geometry/step_checks.py` into a
+  single file read (3 disk opens → 1) and renamed local `size` to `extent`.
+- **Multi-page PDF inspection:** `geometry/pdf_checks.py` inspects all layouts
+  for ISO 216 sheet sizes and extractable vector text rather than only page 1.
+- **Visible abstention on missing bbox:** `geo.bbox_degenerate` returns an
+  explicit `NOT_APPLICABLE` (`applicable=False`) result when `extents is None`
+  instead of returning `[]`.
+- **Meaningful `drawing.layers` check:** Checks that at least one layer is
+  occupied by model-space entities (`entity_count > 0`) rather than testing a
+  non-empty layer table.
+- **Quiet `ezdxf` logging:** Suppresses `ezdxf` `INFO` noise on stderr by
+  default (`WARNING`, or `DEBUG` when `CAD_DELIVER_LOG_LEVEL=DEBUG`).
+
+### Fixed
+
+- **Unreadable PDF severity:** Corrupt or unreadable PDFs now emit
+  `pdf.parsed` with `severity="blocked"` (`UNKNOWN`, exit `2`), matching DXF and
+  README semantics instead of reporting `FAIL` / exit `1`.
+- **Multi-path `deliver_stage`:** Accepts `str | list[str]`, splits comma- and
+  semicolon-delimited strings, and excludes `store.root` via
+  `Path.resolve().is_relative_to(...)`.
+- **`verify_file` crash safety:** Moved `os.path.getsize` and `sha256` inside
+  `try:` so missing or unreadable paths never raise, and added crash-recovery
+  hints to `FileVerdict.fixes()`.
+- **Staging TTL & payload cleanup:** Wired `store.expire_old()` into server
+  startup (`create_server`), filtered unknown keys in `StagingStore.load()`, and
+  purged staged `files/` payloads on expiration, abort, or successful commit
+  while retaining `state.json` for `deliver://audit/{staging_id}`.
+- **Legacy DWG headers:** Added `AC1009` (R11/12), `AC1012` (R13), and `AC1014`
+  (R14) to `core.DWG_VERSIONS`.
+- **Unicode dash folding:** Replaced the no-op `replace("-", "-")` in
+  `taxonomy.normalise()` so full-width and Unicode dashes (`－`, `—`, `–`,
+  `−`) fold to `-`.
+
 ## [1.0.2] — 2026-12-05
 
 ### Fixed

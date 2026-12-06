@@ -1,0 +1,6 @@
+arm,n_compliant,false_positives,fp_rate,cp_upper95
+G1,30,0,0.0,0.095
+G2,30,0,0.0,0.095
+G2.5,30,0,0.0,0.095
+G3,30,0,0.0,0.095
+LEGACY_COMPAT,30,0,0.0,0.095

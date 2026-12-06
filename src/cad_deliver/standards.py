@@ -9,6 +9,8 @@ import re
 from .models import Check, ParsedDrawing
 
 
+# Read-only default fallback for legacy callers; callers should pass
+# `delivery_mode` explicitly into `verify_file` / `check_drawing`.
 PROFILE = "normal"
 
 STANDARDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "standards.json")

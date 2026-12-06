@@ -32,7 +32,7 @@ import os
 import shutil
 import tempfile
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
@@ -209,9 +209,15 @@ class StagingStore:
         if not path.is_file():
             raise KeyError(f"unknown staging id: {staging_id}")
         data = json.loads(path.read_text(encoding="utf-8"))
-        data.pop("is_expired", None)
-        data["files"] = [StagedFile(**item) for item in data.get("files", [])]
-        return StagingRecord(**data)
+        file_fields = {f.name for f in fields(StagedFile)}
+        record_fields = {f.name for f in fields(StagingRecord)}
+        raw_files = [
+            StagedFile(**{k: v for k, v in item.items() if k in file_fields})
+            for item in data.get("files", [])
+        ]
+        filtered = {k: v for k, v in data.items() if k in record_fields}
+        filtered["files"] = raw_files
+        return StagingRecord(**filtered)
 
     def save(self, record: StagingRecord) -> None:
         folder = self.folder(record.staging_id)
@@ -256,12 +262,49 @@ class StagingStore:
                 record.state = StageState.EXPIRED.value
                 record.touch("expired: past TTL")
                 self.save(record)
+                self.purge_files(record.staging_id)
                 expired.append(record.staging_id)
         return expired
+
+    def list_records(self, include_expired: bool = False) -> list[StagingRecord]:
+        """List staging records on disk, excluding EXPIRED by default."""
+        records: list[StagingRecord] = []
+        for folder in self.root.iterdir():
+            if not folder.is_dir():
+                continue
+            if not (folder / STATE_FILE).is_file():
+                continue
+            try:
+                record = self.load(folder.name)
+            except (KeyError, json.JSONDecodeError, TypeError):
+                continue
+            if not include_expired and record.state == StageState.EXPIRED.value:
+                continue
+            records.append(record)
+        records.sort(key=lambda r: (r.created_at, r.staging_id))
+        return records
+
+    def abort(self, staging_id: str) -> StagingRecord:
+        """Mark an uncommitted staging record EXPIRED and remove its staged files."""
+        record = self.load(staging_id)
+        if record.state == StageState.COMMITTED.value:
+            raise ValueError(f"staging record {staging_id} is already committed")
+        if record.state != StageState.EXPIRED.value:
+            record.state = StageState.EXPIRED.value
+            record.code = "E_STAGING_EXPIRED"
+            record.reason = "aborted by caller"
+            record.touch("aborted by caller")
+            self.save(record)
+        self.purge_files(staging_id)
+        return record
 
     def audit(self, staging_id: str) -> dict:
         record = self.load(staging_id)
         return record.as_dict()
+
+    def purge_files(self, staging_id: str) -> None:
+        """Delete copied payloads while keeping state.json for audit."""
+        shutil.rmtree(self.files_dir(staging_id), ignore_errors=True)
 
     def purge(self, staging_id: str) -> None:
         shutil.rmtree(self.folder(staging_id), ignore_errors=True)

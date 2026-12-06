@@ -34,6 +34,7 @@ reproducible on a machine with nothing installed.
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import math
@@ -394,8 +395,8 @@ def run_ablation() -> list[dict]:
             registry.PROFILES[name] = list(ids)
 
 
-def write_ablation(rows: list[dict]) -> Path:
-    out = RESULTS / "ablation_loo.csv"
+def write_ablation(rows: list[dict], out_dir: Path = RESULTS) -> Path:
+    out = out_dir / "ablation_loo.csv"
     columns = [
         "removed_rule",
         "recall",
@@ -413,8 +414,19 @@ def write_ablation(rows: list[dict]) -> Path:
     return out
 
 
-def main() -> int:
-    RESULTS.mkdir(parents=True, exist_ok=True)
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the 50-task benchmark evaluation.")
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help="write CSVs and tasks.json into this directory instead of overwriting results/",
+    )
+    args = parser.parse_args(argv)
+    out_dir = args.out_dir.resolve() if args.out_dir is not None else RESULTS
+    tasks_path = (out_dir / "tasks.json") if args.out_dir is not None else (ROOT / "tasks.json")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
     plan = build_tasks()
     tasks = plan["tasks"]
 
@@ -422,7 +434,7 @@ def main() -> int:
         print("no fixtures found; run generate_fixtures.py then mutate.py")
         return 1
 
-    (ROOT / "tasks.json").write_text(
+    tasks_path.write_text(
         json.dumps(plan, indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
@@ -509,7 +521,7 @@ def main() -> int:
     fields = ["defect_class", "layer", "n"] + [
         f"{arm}_{suffix}" for arm in (*ARMS, "LEGACY_COMPAT") for suffix in ("hits", "recall")
     ] + ["G3_exact"]
-    with open(RESULTS / "recall_by_defect.csv", "w", newline="", encoding="utf-8") as handle:
+    with open(out_dir / "recall_by_defect.csv", "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
         writer.writerows(recall_rows)
@@ -540,7 +552,7 @@ def main() -> int:
             "cp_upper95": round(clopper_pearson_upper(legacy_fp, n_compliant), 4),
         }
     )
-    with open(RESULTS / "false_positives.csv", "w", newline="", encoding="utf-8") as handle:
+    with open(out_dir / "false_positives.csv", "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(
             handle,
             fieldnames=["arm", "n_compliant", "false_positives", "fp_rate", "cp_upper95"],
@@ -561,7 +573,7 @@ def main() -> int:
                 "mean_ms": round(statistics.fmean(samples), 3) if samples else 0.0,
             }
         )
-    with open(RESULTS / "latency.csv", "w", newline="", encoding="utf-8") as handle:
+    with open(out_dir / "latency.csv", "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=["arm", "n", "p50_ms", "p95_ms", "mean_ms"])
         writer.writeheader()
         writer.writerows(lat_rows)
@@ -654,7 +666,7 @@ def main() -> int:
                 "`gb.layer_taxonomy` and `gb.sheet_size` abstain and the gate answers "
                 "UNKNOWN. An AutoCAD drawing of the same part is fully judgeable."
             )
-            (RESULTS / "cross_ecosystem.csv").write_text(
+            (out_dir / "cross_ecosystem.csv").write_text(
                 "source,cad_system,n,pass,fail,unknown\n"
                 f"fixtures/real,AutoCAD,{real_n},{real_pass},0,{real_other}\n"
                 f"fixtures/real_sw,SolidWorks,{len(sw_files)},"
@@ -667,7 +679,7 @@ def main() -> int:
     print("## Leave-one-out ablation")
     print()
     ablation_rows = run_ablation()
-    ablation_path = write_ablation(ablation_rows)
+    ablation_path = write_ablation(ablation_rows, out_dir=out_dir)
     print("| removed rule | recall | drop | false positives | delta |")
     print("|---|---|---:|---|---:|")
     for row in ablation_rows:
@@ -690,10 +702,10 @@ def main() -> int:
             "and that gap is the honest reading of a zero."
         )
     print()
-    print(f"ablation written to {ablation_path.relative_to(ROOT)}")
+    print(f"ablation written to {ablation_path}")
 
     print()
-    print(f"results: {RESULTS}")
+    print(f"results: {out_dir}")
     return 0
 
 

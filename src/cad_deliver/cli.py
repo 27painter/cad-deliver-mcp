@@ -29,7 +29,6 @@ import os
 import sys
 from datetime import datetime, timezone
 
-from . import standards
 from .core import KIND_BY_EXT
 from .models import Verdict
 from .pipeline import verify_file
@@ -262,12 +261,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
 
     rule_profile, delivery_mode = resolve_profile(args.profile)
-    # The half-delivery value table is consulted by the geometry layer, not by
-    # the rules, so it is set once here before any file is verified.
-    standards.PROFILE = delivery_mode
 
     files = collect(args.targets)
-    verdicts = [verify_file(path, rule_profile) for path in files]
+    verdicts = [
+        verify_file(path, rule_profile, delivery_mode=delivery_mode) for path in files
+    ]
 
     required = [item.strip() for item in args.require.split(",") if item.strip()]
     report = build_report(

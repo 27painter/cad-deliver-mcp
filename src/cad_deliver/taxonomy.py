@@ -97,17 +97,19 @@ ROLE_PRIORITY: tuple[LayerRole, ...] = (
 STRUCTURAL_LAYERS = {"0", "DEFPOINTS", "DEFPOINT"}
 
 _SPACE_RE = re.compile(r"\s+")
+_DASH_RE = re.compile(r"[\u2010-\u2015\u2212\uff0d]")
 
 
 def normalise(name: str) -> str:
     """Fold a layer name to the form the alias table uses.
 
-    Full-width characters are folded (Chinese CAD exports use them), prefixes
-    are stripped repeatedly, and separators become single spaces so that
-    "M-轮廓线" and "轮廓线" compare equal.
+    Full-width characters and Unicode dashes are folded (Chinese CAD exports
+    use them), underscores become spaces, and prefixes are stripped repeatedly so
+    that "M-轮廓线" and "轮廓线" compare equal.
     """
     text = unicodedata.normalize("NFKC", str(name or ""))
-    text = text.replace("_", " ").replace("-", "-").strip().upper()
+    text = _DASH_RE.sub("-", text)
+    text = text.replace("_", " ").strip().upper()
     text = _SPACE_RE.sub(" ", text)
 
     changed = True

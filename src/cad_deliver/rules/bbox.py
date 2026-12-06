@@ -27,14 +27,29 @@ class BBoxDegenerateRule(BaseStandardRule):
     layer = "geometry"
     default_severity = Severity.ERROR
 
+    def precondition(self, drawing: ParsedDrawing) -> str | None:
+        if drawing.extents is None:
+            return "no model-space extents were recorded by the parser"
+        return None
+
     def check(self, drawing: ParsedDrawing, ctx: RuleContext) -> list[RuleResult]:
         code = Code.BBOX_DEGENERATE.value
 
         # No extent recorded: the parser could not compute one, which says
-        # nothing about the geometry. Staying silent is correct here — a
-        # checker that guesses is worse than one that abstains.
+        # nothing about the geometry. Return an explicit abstention rather than
+        # disappearing silently from the report.
         if drawing.extents is None:
-            return []
+            return [
+                RuleResult(
+                    rule_id=self.rule_id,
+                    code="NOT_APPLICABLE",
+                    ok=True,
+                    severity=Severity.WARNING,
+                    detail=f"{self.rule_id} does not apply to this artefact: no model-space extents were recorded by the parser",
+                    evidence=[Evidence("name", "rule", self.rule_id)],
+                    applicable=False,
+                )
+            ]
 
         minx, miny, maxx, maxy = drawing.extents
         width = maxx - minx

@@ -312,19 +312,27 @@ def test_real_extent_passes():
 def test_unknown_extent_abstains_rather_than_guessing():
     """No extent recorded says nothing about the geometry."""
     d = drawing(extents=None)
-    assert by_code(run_profile(d, "GB_T_TIER1"), Code.BBOX_DEGENERATE.value) == []
+    bbox_results = [r for r in run_profile(d, "GB_T_TIER1") if r.rule_id == "geo.bbox_degenerate"]
+    assert len(bbox_results) == 1
+    assert bbox_results[0].applicable is False
+    assert bbox_results[0].code == "NOT_APPLICABLE"
+    assert bbox_results[0].ok is True
 
 
 def test_every_emitted_code_is_declared():
     """A rule must not invent a code; profiles can only override known ones."""
     d = drawing(
+        extents=(0.0, 0.0, 100.0, 60.0),
         layers=[LayerInfo(name="随便")],
         layouts=[LayoutInfo(name="L", paper_width=400, paper_height=280, blocks=[_title_block([])])],
         dimensions=[DimInfo(handle="A", layer="随便", dimtype=0, measurement=1.0)],
         entity_layers={"随便": {"LINE": 5}},
     )
     for result in run_profile(d, "GB_T_TIER1"):
-        assert result.code in {c.value for c in Code}, f"undeclared code {result.code}"
+        if result.applicable:
+            assert result.code in {c.value for c in Code}, f"undeclared code {result.code}"
+        else:
+            assert result.code == "NOT_APPLICABLE"
 
 
 def main() -> int:
