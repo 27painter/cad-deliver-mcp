@@ -3,7 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/cad-deliver-mcp?logo=pypi)](https://pypi.org/project/cad-deliver-mcp/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/27painter/cad-deliver-mcp/blob/main/LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24625649.svg)](https://doi.org/10.5281/zenodo.24625649)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24886842.svg)](https://doi.org/10.5281/zenodo.24886842)
 
 [English](README.md) | 中文
 
@@ -277,11 +277,11 @@ python tests/test_rules.py
 
 ## 归档与引用
 
-与论文 *Abstention Is Not a Pass: Pre-Delivery Verification for LLM-Generated CAD Drawings*（Aochen Wang, School of Mechanical Engineering, Liuzhou Institute of Technology）配套的冻结源码、74 项自动化测试、50 题混合基准集、15 件 AutoCAD 2025 / SolidWorks 2025 导出、24 次闭环修复实验与可复现日志，已永久归档于 Zenodo：
+与论文 *Abstention Is Not a Pass: Pre-Delivery Verification for LLM-Generated CAD Drawings*（Aochen Wang, School of Mechanical Engineering, Liuzhou Institute of Technology）配套的核心源码（按 `wc -l` 计 `4,993` 行）、`96` 项自动化测试（`2,814` 行）、`50` 题混合基准集、`15` 件 AutoCAD 2025 / SolidWorks 2025 导出、`24` 次闭环修复实验与 [`benchmarks/results/1.1.0/`](benchmarks/results/1.1.0/) 复核快照，已于 `v1.1.0` 永久归档于 Zenodo：
 
-- **DOI：** [10.5281/zenodo.24625649](https://doi.org/10.5281/zenodo.24625649)
+- **DOI：** [10.5281/zenodo.24886842](https://doi.org/10.5281/zenodo.24886842)
 
-> **版本口径说明：** Zenodo 归档版为 `v1.0.1` 口径（`benchmarks/results/*.csv`）。`1.1.0` 因尺寸文本规则去重（`drawing.dim_values` 与 `gb.dim_text`）重新冻结了一份快照于 [`benchmarks/results/1.1.0/`](benchmarks/results/1.1.0/)：50 题召回率（`20/20`）、误杀率（`0/30`）、跨生态对照（`15/0/0` 与 `0/2/13`）及消融结果均保持不变，仅尺寸文本不匹配样本的 `counts.errors` 从 `2` 降为 `1`。
+> **版本口径说明：** 原始初审冻结快照 `v1.0.1`（[DOI: 10.5281/zenodo.24625649](https://doi.org/10.5281/zenodo.24625649)）保留初始 `benchmarks/results/*.csv`。`v1.1.0`（`10.5281/zenodo.24886842`）在 [`benchmarks/results/1.1.0/`](benchmarks/results/1.1.0/) 冻结了去重后快照与 96 项 `UNKNOWN` 传播加固测试：50 题召回率（`20/20`）、误杀率（`0/30`）、跨生态对照（`15/0/0` 与 `0/2/13`）及消融结果均保持不变，仅尺寸文本不匹配样本的 `counts.errors` 从 `2` 降为 `1`。`v1.1.1` 版在仓库中进一步新增了三项只读修稿扩展脚本与结果表（`binary_gate_ablation.csv`、`threshold_sensitivity.csv`、`iso216_profile.csv`）。
 
 ## 许可
 

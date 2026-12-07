@@ -1,0 +1,24 @@
+rule_id,parameter,unit,value,is_nominal,eval_set,target_defects_n,target_detected,target_recall_pct,non_target_or_compliant_n,false_positives,false_positive_pct,overall_non_pass,notes
+gb.sheet_size,SHEET_TOLERANCE_MM,mm,0.5,0,main_30_compliant_vs_4_mut_sheet,4,4,100.0,30,3,10.0,3,400x280 mm defects vs. 30 compliant (incl. gen_11/12/14 at +/-1.5 mm)
+gb.sheet_size,SHEET_TOLERANCE_MM,mm,1,0,main_30_compliant_vs_4_mut_sheet,4,4,100.0,30,3,10.0,3,400x280 mm defects vs. 30 compliant (incl. gen_11/12/14 at +/-1.5 mm)
+gb.sheet_size,SHEET_TOLERANCE_MM,mm,1.5,0,main_30_compliant_vs_4_mut_sheet,4,4,100.0,30,0,0.0,0,400x280 mm defects vs. 30 compliant (incl. gen_11/12/14 at +/-1.5 mm)
+gb.sheet_size,SHEET_TOLERANCE_MM,mm,2,1,main_30_compliant_vs_4_mut_sheet,4,4,100.0,30,0,0.0,0,400x280 mm defects vs. 30 compliant (incl. gen_11/12/14 at +/-1.5 mm)
+gb.sheet_size,SHEET_TOLERANCE_MM,mm,3,0,main_30_compliant_vs_4_mut_sheet,4,4,100.0,30,0,0.0,0,400x280 mm defects vs. 30 compliant (incl. gen_11/12/14 at +/-1.5 mm)
+gb.sheet_size,SHEET_TOLERANCE_MM,mm,5,0,main_30_compliant_vs_4_mut_sheet,4,4,100.0,30,0,0.0,0,400x280 mm defects vs. 30 compliant (incl. gen_11/12/14 at +/-1.5 mm)
+gb.sheet_size,SHEET_TOLERANCE_MM,mm,10,0,main_30_compliant_vs_4_mut_sheet,4,4,100.0,30,0,0.0,0,400x280 mm defects vs. 30 compliant (incl. gen_11/12/14 at +/-1.5 mm)
+gb.sheet_size,SHEET_TOLERANCE_MM,mm,20,0,main_30_compliant_vs_4_mut_sheet,4,0,0.0,30,0,0.0,0,400x280 mm defects vs. 30 compliant (incl. gen_11/12/14 at +/-1.5 mm)
+gb.dim_text,DIM_RELATIVE_TOLERANCE,ratio,0.0005,0,main_30_compliant_plus_6_complex_plus_15_sw,2,2,100.0,34,0,0.0,1,"complex +0.3% dim_text det=2/2, compliant FP=0/30, complex_non_dim FP=0/4, real_sw E_DIM_TEXT_MISMATCH=1/15 (part-013)"
+gb.dim_text,DIM_RELATIVE_TOLERANCE,ratio,0.001,0,main_30_compliant_plus_6_complex_plus_15_sw,2,2,100.0,34,0,0.0,1,"complex +0.3% dim_text det=2/2, compliant FP=0/30, complex_non_dim FP=0/4, real_sw E_DIM_TEXT_MISMATCH=1/15 (part-013)"
+gb.dim_text,DIM_RELATIVE_TOLERANCE,ratio,0.002,1,main_30_compliant_plus_6_complex_plus_15_sw,2,2,100.0,34,0,0.0,1,"complex +0.3% dim_text det=2/2, compliant FP=0/30, complex_non_dim FP=0/4, real_sw E_DIM_TEXT_MISMATCH=1/15 (part-013)"
+gb.dim_text,DIM_RELATIVE_TOLERANCE,ratio,0.003,0,main_30_compliant_plus_6_complex_plus_15_sw,2,2,100.0,34,0,0.0,1,"complex +0.3% dim_text det=2/2, compliant FP=0/30, complex_non_dim FP=0/4, real_sw E_DIM_TEXT_MISMATCH=1/15 (part-013)"
+gb.dim_text,DIM_RELATIVE_TOLERANCE,ratio,0.005,0,main_30_compliant_plus_6_complex_plus_15_sw,2,0,0.0,34,0,0.0,1,"complex +0.3% dim_text det=0/2, compliant FP=0/30, complex_non_dim FP=0/4, real_sw E_DIM_TEXT_MISMATCH=1/15 (part-013)"
+gb.dim_text,DIM_RELATIVE_TOLERANCE,ratio,0.01,0,main_30_compliant_plus_6_complex_plus_15_sw,2,0,0.0,34,0,0.0,1,"complex +0.3% dim_text det=0/2, compliant FP=0/30, complex_non_dim FP=0/4, real_sw E_DIM_TEXT_MISMATCH=1/15 (part-013)"
+gb.dim_text,DIM_RELATIVE_TOLERANCE,ratio,0.05,0,main_30_compliant_plus_6_complex_plus_15_sw,2,0,0.0,34,0,0.0,1,"complex +0.3% dim_text det=0/2, compliant FP=0/30, complex_non_dim FP=0/4, real_sw E_DIM_TEXT_MISMATCH=1/15 (part-013)"
+gb.closed_profile,JOIN_TOLERANCE_MM,mm,0.001,0,15_gen_plus_4_mut_open_plus_6_complex,7,7,100.0,18,0,0.0,0,"mut_05-08 det=4/4, complex_open (0.02mm gap) det=3/3, gen_FP=0/15, complex_closed_FP=0/3"
+gb.closed_profile,JOIN_TOLERANCE_MM,mm,0.005,0,15_gen_plus_4_mut_open_plus_6_complex,7,7,100.0,18,0,0.0,0,"mut_05-08 det=4/4, complex_open (0.02mm gap) det=3/3, gen_FP=0/15, complex_closed_FP=0/3"
+gb.closed_profile,JOIN_TOLERANCE_MM,mm,0.01,1,15_gen_plus_4_mut_open_plus_6_complex,7,7,100.0,18,0,0.0,0,"mut_05-08 det=4/4, complex_open (0.02mm gap) det=3/3, gen_FP=0/15, complex_closed_FP=0/3"
+gb.closed_profile,JOIN_TOLERANCE_MM,mm,0.015,0,15_gen_plus_4_mut_open_plus_6_complex,7,7,100.0,18,0,0.0,0,"mut_05-08 det=4/4, complex_open (0.02mm gap) det=3/3, gen_FP=0/15, complex_closed_FP=0/3"
+gb.closed_profile,JOIN_TOLERANCE_MM,mm,0.02,0,15_gen_plus_4_mut_open_plus_6_complex,7,4,57.1,18,0,0.0,0,"mut_05-08 det=4/4, complex_open (0.02mm gap) det=0/3, gen_FP=0/15, complex_closed_FP=0/3"
+gb.closed_profile,JOIN_TOLERANCE_MM,mm,0.05,0,15_gen_plus_4_mut_open_plus_6_complex,7,4,57.1,18,0,0.0,0,"mut_05-08 det=4/4, complex_open (0.02mm gap) det=0/3, gen_FP=0/15, complex_closed_FP=0/3"
+gb.closed_profile,JOIN_TOLERANCE_MM,mm,0.1,0,15_gen_plus_4_mut_open_plus_6_complex,7,4,57.1,18,0,0.0,0,"mut_05-08 det=4/4, complex_open (0.02mm gap) det=0/3, gen_FP=0/15, complex_closed_FP=0/3"
+gb.closed_profile,JOIN_TOLERANCE_MM,mm,1,0,15_gen_plus_4_mut_open_plus_6_complex,7,4,57.1,18,0,0.0,0,"mut_05-08 det=4/4, complex_open (0.02mm gap) det=0/3, gen_FP=0/15, complex_closed_FP=0/3"

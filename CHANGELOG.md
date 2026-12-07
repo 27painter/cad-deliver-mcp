@@ -9,6 +9,17 @@ Version `1.0.0` is the first release where every number quoted in the README can
 be reproduced from a file committed to this repository. Earlier releases could
 not make that claim, which is the whole point of the project.
 
+## [1.1.1] — 2026-12-07
+
+### Added
+
+- **Read-only revision evaluations (`benchmarks/`):** Added `benchmarks/ablate_binary_gate.py` → `benchmarks/results/binary_gate_ablation.csv` (`13/15 = 86.7%` false passes under degraded binary gating vs. `0/15` under three-state gating), `benchmarks/sweep_thresholds.py` → `benchmarks/results/threshold_sensitivity.csv` (23 operating points across sheet, dimension-text, and closure tolerances), and `benchmarks/eval_iso_profile.py` → `benchmarks/results/iso216_profile.csv` (`ISO_216_TIER1` generalization across all 65 drawings) without modifying any existing fixtures or frozen result CSVs.
+
+### Changed
+
+- **Manuscript synchronization (`paper/main.tex`, `paper/references.bib`):** Synchronized with the revised paper draft (formalized three-state verdict partial order and Propositions 1–2, software-engineering related work, binary-gate ablation, threshold sensitivity, `ISO_216_TIER1` generalization, POSIX `wc -l` counts `4,993` core / `2,814` test LOC across 96 tests, and explicit human-drafter claim scoping).
+- **Archival DOI references (`README.md`, `README.zh.md`, `CITATION.cff`):** Updated archival references to `10.5281/zenodo.24886842` (`v1.1.0` published record; Zenodo auto-archives `v1.1.1` upon release).
+
 ## [1.1.0] — 2026-12-06
 
 ### Added
