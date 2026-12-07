@@ -3,7 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/cad-deliver-mcp?logo=pypi)](https://pypi.org/project/cad-deliver-mcp/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/27painter/cad-deliver-mcp/blob/main/LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24886842.svg)](https://doi.org/10.5281/zenodo.24886842)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24939174.svg)](https://doi.org/10.5281/zenodo.24939174)
 
 English | [中文](https://github.com/27painter/cad-deliver-mcp/blob/main/README.zh.md)
 
@@ -410,11 +410,11 @@ Individual test suites:
 
 ## Archival Artifact & Citation
 
-The source code (`4,993` core LOC via `wc -l`), `96`-test suite (`2,814` test LOC), `50`-drawing hybrid benchmark, `15`-part AutoCAD 2025 / SolidWorks 2025 exports, `24` closed-loop repair runs, and `benchmarks/results/1.1.0/` re-verification snapshot accompanying our paper (*Abstention Is Not a Pass: Pre-Delivery Verification for LLM-Generated CAD Drawings*, Aochen Wang, School of Mechanical Engineering, Liuzhou Institute of Technology) are permanently archived in `v1.1.0` on Zenodo:
+The source code (`4,993` core LOC via `wc -l`), `96`-test suite (`2,814` test LOC), `50`-drawing hybrid benchmark, `15`-part AutoCAD 2025 / SolidWorks 2025 exports, `24` closed-loop repair runs, `benchmarks/results/1.1.0/` re-verification snapshot, and the three read-only revision evaluation scripts and tables (`ablate_binary_gate.py` → `binary_gate_ablation.csv`, `sweep_thresholds.py` → `threshold_sensitivity.csv`, `eval_iso_profile.py` → `iso216_profile.csv`) accompanying our paper (*Abstention Is Not a Pass: Pre-Delivery Verification for LLM-Generated CAD Drawings*, Aochen Wang, School of Mechanical Engineering, Liuzhou Institute of Technology) are permanently archived in `v1.1.1` on Zenodo:
 
-- **DOI:** [10.5281/zenodo.24886842](https://doi.org/10.5281/zenodo.24886842)
+- **DOI:** [10.5281/zenodo.24939174](https://doi.org/10.5281/zenodo.24939174)
 
-> **Version note:** The original pre-release snapshot `v1.0.1` ([DOI: 10.5281/zenodo.24625649](https://doi.org/10.5281/zenodo.24625649)) freezes the initial `benchmarks/results/*.csv` tables. Version `v1.1.0` (`10.5281/zenodo.24886842`) adds [`benchmarks/results/1.1.0/`](benchmarks/results/1.1.0/) and `96`-test `UNKNOWN` propagation hardening with all `50`-task recall (`20/20`), false-positive (`0/30`), cross-ecosystem (`15/0/0` & `0/2/13`), and leave-one-out ablation outcomes unchanged (only per-file `counts.errors` on dimension-text mismatch samples drops from `2` to `1` after deduplicating `drawing.dim_values` and `gb.dim_text`). Release `v1.1.1` additionally commits the three read-only revision evaluation scripts and tables (`binary_gate_ablation.csv`, `threshold_sensitivity.csv`, `iso216_profile.csv`).
+> **Version note:** The original pre-release snapshot `v1.0.1` ([DOI: 10.5281/zenodo.24625649](https://doi.org/10.5281/zenodo.24625649)) freezes the initial `benchmarks/results/*.csv` tables, and `v1.1.0` ([DOI: 10.5281/zenodo.24886842](https://doi.org/10.5281/zenodo.24886842)) adds [`benchmarks/results/1.1.0/`](benchmarks/results/1.1.0/) and `96`-test `UNKNOWN` propagation hardening with all `50`-task recall (`20/20`), false-positive (`0/30`), cross-ecosystem (`15/0/0` & `0/2/13`), and leave-one-out ablation outcomes unchanged (only per-file `counts.errors` on dimension-text mismatch samples drops from `2` to `1` after deduplicating `drawing.dim_values` and `gb.dim_text`). Release `v1.1.1` (`10.5281/zenodo.24939174`) permanently archives all three read-only revision evaluation scripts and result CSVs alongside the synchronized manuscript sources.
 
 ## License
 
