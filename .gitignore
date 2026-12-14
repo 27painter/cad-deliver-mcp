@@ -89,3 +89,6 @@ paper_outline_zh.md
 # committed sources by recompiling, and a 1.2 MB archive in git is a file nobody
 # can diff. The upload instructions live in the repository only as prose.
 paper/submissions/
+
+# elsarticle writes a .spl (supplementary file list) next to the manuscript.
+paper/*.spl

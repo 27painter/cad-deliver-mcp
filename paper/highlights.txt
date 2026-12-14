@@ -1,0 +1,5 @@
+Formalizes a fail-closed three-state verification gate (PASS < UNKNOWN < FAIL).
+Proves soundness and necessity of critical-rule abstention under partial inputs.
+Binary gate ablation exposes 86.7% (13/15) silent false passes on CAD exports.
+Offline gate achieves 20/20 recall and 0/30 false positives in 12.37 ms median.
+Query-level taxonomy (L0-L4) uncovers a 56-pp scale reversal in agent repair.
