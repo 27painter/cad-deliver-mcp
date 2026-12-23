@@ -283,6 +283,26 @@ python tests/test_rules.py
 
 > **版本口径说明：** 原始初审冻结快照 `v1.0.1`（[DOI: 10.5281/zenodo.24625649](https://doi.org/10.5281/zenodo.24625649)）保留初始 `benchmarks/results/*.csv`，`v1.1.0`（[DOI: 10.5281/zenodo.24886842](https://doi.org/10.5281/zenodo.24886842)）在 [`benchmarks/results/1.1.0/`](benchmarks/results/1.1.0/) 冻结了去重后快照与 96 项 `UNKNOWN` 传播加固测试：50 题召回率（`20/20`）、误杀率（`0/30`）、跨生态对照（`15/0/0` 与 `0/2/13`）及消融结果均保持不变，仅尺寸文本不匹配样本的 `counts.errors` 从 `2` 降为 `1`。最新 `v1.1.1` 版（`10.5281/zenodo.24939174`）进一步完整归档了上述三项只读修稿扩展脚本、结果 CSV 与同步后的论文源码。
 
+## 版本
+
+### 1.1.1
+
+在 `benchmarks/` 下新增三项只读修稿扩展脚本与结果表（`ablate_binary_gate.py` →
+`binary_gate_ablation.csv`、`sweep_thresholds.py` → `threshold_sensitivity.csv`、
+`eval_iso_profile.py` → `iso216_profile.csv`），不修改原有夹具与冻结 CSV；同步论文源码
+（`paper/main.tex`、`paper/references.bib`），并在 Zenodo 完成永久归档（`10.5281/zenodo.24939174`）。
+
+<details>
+<summary>更早版本</summary>
+
+- **1.1.0** — 新增 `deliver_list` / `deliver_abort` MCP 工具、`CAD_DELIVER_ALLOWED_TARGETS` 目标路径白名单、GBK/UTF-8 编码告警（`dxf.encoding`）、CI 真实夹具门禁与 `benchmarks/results/1.1.0/` 快照；去重 `models.analyse_dim_texts`，以显式 `delivery_mode` 取代全局 `standards.PROFILE`，改为单次 STEP 遍历与多页 PDF 检查，将损坏 PDF 统一判为 `UNKNOWN`（退出码 `2`），接入暂存 TTL 清理与图层名 Unicode 连字符归一化。
+- **1.0.2** — 修复 CLI 与 MCP 两侧的规则弃权（`UNKNOWN`）传播（`CRITICAL_RULES` 弃权不再退化为 `PASS`），将不支持的文件类型阻断为 `UNKNOWN`（`file.kind`），拒绝跨子目录重名覆盖（`E_DUPLICATE_NAME`），并新增 `tests/test_verdict_aggregation.py`。
+- **1.0.1** — 对齐包版本号、Git 标签与 Zenodo 归档记录（`10.5281/zenodo.24625649`），在论文中补齐作者单位与数据代码可用性声明，将 DOI 徽章与归档说明同步至中文 README，并修复 PyPI 许可证徽章链接。
+- **1.0.0** — 首个全部指标可由仓库文件复现的正式版：确立三态裁决语义（`PASS` / `FAIL` / `UNKNOWN`）、规则池/profile/严重级正交分离、结构化证据与可执行修复建议、两阶段提交 MCP 服务端（`STAGED` → `VERIFIED` → `COMMITTED`）、50 题基准集与消融/VLM/`.dws`/SolidWorks 对照、`gb.dim_text` 比例视图识别，并将 `mcp` 依赖钉在 `>=1.20,<2`。
+- **0.2.0** — 首个公开发布：`cad-deliver` 命令行与 `cad-deliver-mcp` MCP 服务端、`GB_T_TIER1` / `LEGACY_COMPAT` / `GEOMETRY_ONLY` / `PROFILE_CLOSURE` / `ISO_216_TIER1` 规则档、`.dxf`/`.dwg`/`.pdf`/`.step`/`.sldprt`/`.sldasm`/`*_review_report.json` 离线解析器及强制正交分层。
+
+</details>
+
 ## 许可
 
 [MIT](https://github.com/27painter/cad-deliver-mcp/blob/main/LICENSE)

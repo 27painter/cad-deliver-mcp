@@ -416,6 +416,27 @@ The source code (`4,993` core LOC via `wc -l`), `96`-test suite (`2,814` test LO
 
 > **Version note:** The original pre-release snapshot `v1.0.1` ([DOI: 10.5281/zenodo.24625649](https://doi.org/10.5281/zenodo.24625649)) freezes the initial `benchmarks/results/*.csv` tables, and `v1.1.0` ([DOI: 10.5281/zenodo.24886842](https://doi.org/10.5281/zenodo.24886842)) adds [`benchmarks/results/1.1.0/`](benchmarks/results/1.1.0/) and `96`-test `UNKNOWN` propagation hardening with all `50`-task recall (`20/20`), false-positive (`0/30`), cross-ecosystem (`15/0/0` & `0/2/13`), and leave-one-out ablation outcomes unchanged (only per-file `counts.errors` on dimension-text mismatch samples drops from `2` to `1` after deduplicating `drawing.dim_values` and `gb.dim_text`). Release `v1.1.1` (`10.5281/zenodo.24939174`) permanently archives all three read-only revision evaluation scripts and result CSVs alongside the synchronized manuscript sources.
 
+## Versions
+
+### 1.1.1
+
+Adds three read-only revision evaluation scripts and result tables under `benchmarks/`
+(`ablate_binary_gate.py` → `binary_gate_ablation.csv`, `sweep_thresholds.py` →
+`threshold_sensitivity.csv`, and `eval_iso_profile.py` → `iso216_profile.csv`) without altering
+existing fixtures or frozen CSVs, synchronizes manuscript sources (`paper/main.tex`,
+`paper/references.bib`), and permanently archives the release on Zenodo (`10.5281/zenodo.24939174`).
+
+<details>
+<summary>Earlier releases</summary>
+
+- **1.1.0** — Added `deliver_list` / `deliver_abort` MCP tools, `CAD_DELIVER_ALLOWED_TARGETS` commit allowlist, GBK/UTF-8 mojibake warning (`dxf.encoding`), CI real-fixture gate, and `benchmarks/results/1.1.0/` snapshot; deduplicated `models.analyse_dim_texts`, replaced global `standards.PROFILE` with explicit `delivery_mode`, switched STEP to single-pass and PDF to multi-page inspection, treated unreadable PDFs as `UNKNOWN` (`exit 2`), added staging TTL/payload cleanup, and folded Unicode dashes in layer normalization.
+- **1.0.2** — Fixed rule-abstention (`UNKNOWN`) propagation across both CLI and MCP (`CRITICAL_RULES` abstentions never degrade to `PASS`), blocked unsupported file types as `UNKNOWN` (`file.kind`), refused duplicate basenames across subdirectories (`E_DUPLICATE_NAME`), and added `tests/test_verdict_aggregation.py`.
+- **1.0.1** — Aligned package version, git tag, and Zenodo archival record (`10.5281/zenodo.24625649`), added author affiliation and data-availability citation to the manuscript, synced DOI badge/archival notes to `README.zh.md`, and fixed the PyPI license badge URL.
+- **1.0.0** — First fully reproducible release: three-state verdict semantics (`PASS` / `FAIL` / `UNKNOWN`), orthogonal rule/profile/severity separation, structured evidence + executable fixes, two-phase commit MCP server (`STAGED` → `VERIFIED` → `COMMITTED`), 50-task benchmark with ablation and VLM/.dws/SolidWorks baselines, scaled-sheet handling in `gb.dim_text`, and `mcp>=1.20,<2` pinning.
+- **0.2.0** — Initial public release: `cad-deliver` CLI, `cad-deliver-mcp` MCP server, `GB_T_TIER1` / `LEGACY_COMPAT` / `GEOMETRY_ONLY` / `PROFILE_CLOSURE` / `ISO_216_TIER1` profiles, offline parsers for `.dxf`/`.dwg`/`.pdf`/`.step`/`.sldprt`/`.sldasm`/`*_review_report.json`, and enforced orthogonal layering.
+
+</details>
+
 ## License
 
 [MIT](https://github.com/27painter/cad-deliver-mcp/blob/main/LICENSE)
