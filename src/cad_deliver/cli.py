@@ -131,11 +131,20 @@ def build_report(
             entry["file"] = os.path.basename(file_verdict.path)
             rules.append(entry)
 
-    not_checked = (
-        ["审签（设计/校对/审核/批准）", "尺寸链闭合", "零件可加工性"]
-        if delivery_mode == "half"
-        else []
-    )
+    if delivery_mode == "half":
+        not_checked = [
+            "审签（设计/校对/审核/批准）",
+            "尺寸链闭合",
+            "零件可加工性",
+            "选型是否正确（只核对取值在标准表内）",
+        ]
+    else:
+        not_checked = [
+            "审签（设计/校对/审核/批准）",
+            "尺寸链闭合",
+            "零件可加工性",
+            "标准取值是否在表内（half 模式才核对）",
+        ]
 
     return {
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -201,7 +210,7 @@ def _print_report(report: dict, verdicts, quiet: bool) -> None:
     profile_line = f"profile: {report['delivery_mode']}"
     if report["delivery_mode"] == "half":
         profile_line += (
-            "  (values must come from lib/standards.json; 审签 and 尺寸链 still need a human)"
+            "  (values must come from cad_deliver/standards.json; 审签 and 尺寸链 still need a human)"
         )
     print(profile_line)
     counts = report["counts"]

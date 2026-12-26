@@ -316,6 +316,157 @@ def test_no_cad_libraries_imported():
     assert not offenders, f"geometry layer must stay CAD-library free: {offenders}"
 
 
+def test_standards_material_field_extraction_and_no_false_hits():
+    # Out-of-table material field with incidental number "20" in body must still fail material_table.
+    q345 = _valid_drawing()
+    q345.texts.extend(
+        [
+            TextItem(content="材料：Q345", space="paper", layout="Layout1", kind="ATTRIB"),
+            TextItem(content="数量 20 件", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="Ra 1.6", space="paper", layout="Layout1", kind="TEXT"),
+        ]
+    )
+    q_checks = _by_id(check_drawing(q345, delivery_mode="half"))
+    assert not q_checks["standards.material"].ok
+    assert not q_checks["standards.material_table"].ok
+    assert "Q345" in q_checks["standards.material_table"].detail
+
+    # No material field, only incidental numbers matching short grades ("45", "20") must fail.
+    no_mat = _valid_drawing()
+    no_mat.texts.extend(
+        [
+            TextItem(content="比例 1:45", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="总长45 宽20", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="Ra 1.6", space="paper", layout="Layout1", kind="TEXT"),
+        ]
+    )
+    nm_checks = _by_id(check_drawing(no_mat, delivery_mode="half"))
+    assert not nm_checks["standards.material"].ok
+
+    # Suffix normalization: 材料：45钢 -> 45.
+    steel_suffix = _valid_drawing()
+    steel_suffix.texts.extend(
+        [
+            TextItem(content="材料：45钢", space="paper", layout="Layout1", kind="ATTRIB"),
+            TextItem(content="Ra 1.6", space="paper", layout="Layout1", kind="TEXT"),
+        ]
+    )
+    ss_checks = _by_id(check_drawing(steel_suffix, delivery_mode="half"))
+    assert ss_checks["standards.material"].ok
+    assert "45" in ss_checks["standards.material"].detail
+
+    # No-colon compatibility: 材料 45.
+    no_colon = _valid_drawing()
+    no_colon.texts.extend(
+        [
+            TextItem(content="材料 45", space="paper", layout="Layout1", kind="ATTRIB"),
+            TextItem(content="Ra 1.6", space="paper", layout="Layout1", kind="TEXT"),
+        ]
+    )
+    nc_checks = _by_id(check_drawing(no_colon, delivery_mode="half"))
+    assert nc_checks["standards.material"].ok
+
+
+def test_standards_optional_declarations_heat_surface_general_tol_and_single_fit():
+    # Absent optional declarations warn without failing.
+    minimal = _valid_drawing()
+    minimal.texts.extend(
+        [
+            TextItem(content="材料：45", space="paper", layout="Layout1", kind="ATTRIB"),
+            TextItem(content="Ra 1.6", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="M10", space="paper", layout="Layout1", kind="TEXT"),
+        ]
+    )
+    min_checks = _by_id(check_drawing(minimal, delivery_mode="half"))
+    for cid in (
+        "standards.fit",
+        "standards.heat_treatment",
+        "standards.surface_treatment",
+        "standards.general_tolerance",
+    ):
+        assert min_checks[cid].ok and min_checks[cid].severity == "warning", (cid, min_checks[cid])
+
+    # Valid optional declarations + diameter-prefixed single tolerance pass.
+    valid = _valid_drawing()
+    valid.texts.extend(
+        [
+            TextItem(content="材料：45", space="paper", layout="Layout1", kind="ATTRIB"),
+            TextItem(content="Ra 1.6", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="φ40H7", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="热处理：淬火+回火", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="表面处理：发黑", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="GB/T 1804-m", space="paper", layout="Layout1", kind="TEXT"),
+        ]
+    )
+    ok_checks = _by_id(check_drawing(valid, delivery_mode="half"))
+    for cid in (
+        "standards.material",
+        "standards.fit",
+        "standards.roughness",
+        "standards.heat_treatment",
+        "standards.surface_treatment",
+        "standards.general_tolerance",
+    ):
+        assert ok_checks[cid].ok, (cid, ok_checks[cid])
+
+    # Out-of-table optional declarations and invalid single/slash fit fail.
+    bad = _valid_drawing()
+    bad.texts.extend(
+        [
+            TextItem(content="材料：45", space="paper", layout="Layout1", kind="ATTRIB"),
+            TextItem(content="Ra 1.6", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="φ40Z9", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="热处理：淬火后低温回火", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="表面处理：镀白锌钝化彩锌", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="未注公差：x", space="paper", layout="Layout1", kind="TEXT"),
+        ]
+    )
+    bad_checks = _by_id(check_drawing(bad, delivery_mode="half"))
+    assert not bad_checks["standards.fit"].ok
+    assert not bad_checks["standards.heat_treatment"].ok
+    assert not bad_checks["standards.surface_treatment"].ok
+    assert not bad_checks["standards.general_tolerance"].ok
+
+    # Slash fit φ40H7/z9 fails without double-matching H7.
+    bad_slash = _valid_drawing()
+    bad_slash.texts.extend(
+        [
+            TextItem(content="材料：45", space="paper", layout="Layout1", kind="ATTRIB"),
+            TextItem(content="Ra 1.6", space="paper", layout="Layout1", kind="TEXT"),
+            TextItem(content="φ40H7/z9", space="paper", layout="Layout1", kind="TEXT"),
+        ]
+    )
+    bs_checks = _by_id(check_drawing(bad_slash, delivery_mode="half"))
+    assert not bs_checks["standards.fit"].ok
+    assert "H7/z9" in bs_checks["standards.fit"].detail
+
+
+def test_cli_not_checked_populated_for_normal_and_half():
+    from cad_deliver.cli import build_report
+
+    normal_report = build_report(
+        [],
+        profile_value="normal",
+        rule_profile="LEGACY_COMPAT",
+        delivery_mode="normal",
+        targets=["memory://"],
+        required=[],
+    )
+    assert len(normal_report["not_checked"]) > 0
+    assert any("half" in item for item in normal_report["not_checked"])
+
+    half_report = build_report(
+        [],
+        profile_value="half",
+        rule_profile="LEGACY_COMPAT",
+        delivery_mode="half",
+        targets=["memory://"],
+        required=[],
+    )
+    assert len(half_report["not_checked"]) > 0
+    assert any("选型是否正确" in item for item in half_report["not_checked"])
+
+
 if __name__ == "__main__":
     test_valid_drawing_passes()
     test_missing_dims_and_unitless_and_empty_sheet()
@@ -323,6 +474,9 @@ if __name__ == "__main__":
     test_overridden_dimension_cases_and_overlap()
     test_cjk_font_warning_when_latin_only()
     test_standards_half_profile_uses_attrib_and_dim_override()
+    test_standards_material_field_extraction_and_no_false_hits()
+    test_standards_optional_declarations_heat_surface_general_tol_and_single_fit()
+    test_cli_not_checked_populated_for_normal_and_half()
     test_pdf_checks_in_memory()
     test_no_cad_libraries_imported()
     print("geometry: ok (pure ParsedDrawing, zero CAD library imports)")

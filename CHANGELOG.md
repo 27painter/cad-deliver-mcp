@@ -9,6 +9,17 @@ Version `1.0.0` is the first release where every number quoted in the README can
 be reproduced from a file committed to this repository. Earlier releases could
 not make that claim, which is the whole point of the project.
 
+## [1.2.0] — 2026-12-26
+
+> **Note:** `v1.1.1` is the archived paper evaluation snapshot (Zenodo `10.5281/zenodo.24939174`, `4,993` core LOC / `96` tests / `2,814` test LOC). Starting from `1.2.0`, `half`-mode value checks use field extraction instead of full-text regex, `not_checked` is populated for both `normal` and `half`, and three optional-declaration checks (`heat_treatment`, `surface_treatment`, `general_tolerance`) plus single-tolerance fit checks (`φ40H7`) are enabled.
+
+### Changed
+
+- **Field-based material matching (`cad_deliver/standards.py`):** Replaced full-text grade scanning with `材料` / `MATERIAL` field extraction (with suffix normalization such as `45钢` → `45` and a bounded ±20-char fallback window only around explicit `材料` labels). Short grades (`45`, `20`, etc.) no longer match incidental numbers like `比例 1:45` or `总长45 宽20`, and `standards.material_table` now always flags out-of-table field values (e.g. `材料：Q345` alongside `数量 20 件`). Check details include clipped source snippets.
+- **Uniform optional-declaration semantics (`cad_deliver/standards.py`):** Added `standards.heat_treatment`, `standards.surface_treatment`, and `standards.general_tolerance` (reusing existing tables in `cad_deliver/standards.json`), plus diameter-prefixed single-tolerance matching for `standards.fit` (e.g. `φ40H7`; slash fits are stripped first and `M10` is ignored). Mandatory items (`material`, `roughness`) fail when absent; optional declarations warn when absent and fail when present outside the table.
+- **`not_checked` in both modes (`cad_deliver/cli.py`):** Populated `not_checked` for both `normal` and `half` modes (including an explicit note in `half` that engineering suitability of selected values is not checked). Updated stale `lib/standards.json` references in check/CLI messages to `cad_deliver/standards.json`.
+- **Tests (`tests/test_geometry.py`):** Added unit tests for material field extraction / false-hit regression, optional declarations (`heat_treatment`, `surface_treatment`, `general_tolerance`), single-tolerance fits, and `not_checked` on both `normal` and `half`.
+
 ## [1.1.1] — 2026-12-07
 
 ### Added
