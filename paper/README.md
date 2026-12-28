@@ -2,9 +2,9 @@
 
 Manuscript accompanying this repository:
 
-> **Abstention Is Not a Pass: A Three-State Pre-Delivery Verification Gate for LLM-Generated CAD Drawings**
+> **Abstention Is Not a Pass: Fail-Closed Quality Gates for LLM-Generated CAD Drawings**
 
-Target venue: Elsevier *Journal of Systems and Software* (JSS), using the `elsarticle` (`preprint,12pt,a4paper`) template and `elsarticle-num.bst`. (The prior ASME JCISE submission source is preserved in git history at tag `v1.1.1` / commit `78564e0`.)
+Target venue: Springer *Software Quality Journal* (SQJ; presubmission / preprint prepared in `elsarticle` `preprint,12pt,a4paper` with `elsarticle-num.bst`). (The prior JSS submission is preserved in git history at commit `084d933`, and the prior ASME JCISE submission at tag `v1.1.1` / commit `78564e0`.)
 
 ## Build
 

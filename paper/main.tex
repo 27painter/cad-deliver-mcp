@@ -2,7 +2,7 @@
 % ============================================================
 % DERIVED DOCUMENT — do not edit independently.
 % Source of truth: Chinese master (论文 0.1–7.md + References.md)
-% Synced to: 母本 v2026-12-07 + P2 JSS elsarticle
+% Synced to: 母本 v2026-12-07 + SQJ title/abstract revision
 % ============================================================
 \documentclass[preprint,12pt,a4paper]{elsarticle}
 
@@ -35,18 +35,18 @@
 %%%% PDF metadata %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \hypersetup{%
   pdfauthor={Aochen Wang},
-  pdftitle={Abstention Is Not a Pass: A Three-State Pre-Delivery Verification Gate for LLM-Generated CAD Drawings},
-  pdfkeywords={pre-delivery verification gate, three-state verification semantics, abstention semantics, fail-closed quality gates, LLM engineering agents, Model Context Protocol (MCP)},
+  pdftitle={Abstention Is Not a Pass: Fail-Closed Quality Gates for LLM-Generated CAD Drawings},
+  pdfkeywords={fail-closed quality gates, pre-delivery verification gate, three-state verification semantics, abstention semantics, LLM engineering agents, Model Context Protocol (MCP)},
   pdfsubject={Formal three-state pre-delivery verification gate for LLM-generated engineering artifacts},
 }
 
-\journal{Journal of Systems and Software}
+\journal{Software Quality Journal}
 
 \begin{document}
 
 \begin{frontmatter}
 
-\title{Abstention Is Not a Pass: A Three-State Pre-Delivery Verification Gate for LLM-Generated CAD Drawings}
+\title{Abstention Is Not a Pass: Fail-Closed Quality Gates for LLM-Generated CAD Drawings}
 
 \author[1]{Aochen Wang\corref{cor1}}
 \ead{wangaochen2008@hotmail.com}
@@ -54,7 +54,7 @@
 \affiliation[1]{organization={School of Mechanical Engineering, Liuzhou Institute of Technology}, country={China}}
 
 \begin{abstract}
-Pre-delivery pipelines for large language model (LLM) agents routinely equate exception-free API invocation or model self-reports with valid artifact completion. When a downstream gate lacks a parser, fails a rule precondition, or inspects exports that omit required compliance dimensions, binary pass-if-no-error logic silently folds unexamined checks into a pass. Addressing automated artifact gating in general, we formalize a fail-closed principle, \emph{abstention is not a pass}: defining a risk-monotone verdict partial order $\textnormal{\texttt{PASS}} \prec \textnormal{\texttt{UNKNOWN}} \prec \textnormal{\texttt{FAIL}}$, we prove soundness (any blocked check, all-inapplicable profile, or abstaining rule in {\upshape\texttt{CRITICAL\_RULES}} forces verdict $\succeq \textnormal{\texttt{UNKNOWN}}$) and necessity (removing critical-dimension escalation permits false passes under partial observability). Instantiating these semantics on heterogeneous CAD deliverables, we present {\upshape\texttt{cad-deliver-mcp}}, an offline deterministic gatekeeper integrating three-state verdicts ({\upshape\texttt{PASS}}/{\upshape\texttt{FAIL}}/{\upshape\texttt{UNKNOWN}}, exit codes 0/1/2), a three-layer orthogonal architecture ({\upshape\texttt{parsers/}} $\to$ pure-value {\upshape\texttt{ParsedDrawing}} $\to$ {\upshape\texttt{geometry/}} \& {\upshape\texttt{rules/}}, zero CAD runtime), a seven-role drafting ontology with six calibrated rules, and a SHA-256 two-phase commit MCP protocol. On a 50-drawing benchmark (15 native AutoCAD~2025, 15 programmatic compliant, and 20 defect injections), the gatekeeper achieves 20/20 exact-code recall (95\% Clopper--Pearson lower bound 86.1\%) and 0/30 false positives (upper bound 9.5\%) at 12.37~ms median latency ($p_{95}=50.75$~ms; 2.07~ms rule overhead), whereas static-syntax ({\upshape\texttt{G2.5}}, 0/20), {\upshape\texttt{LEGACY\_COMPAT}} (0/20), and AutoCAD {\upshape\texttt{.dws}} instrument-reach (0/20, no machine verdict) baselines detect none. Vision-language review ({\upshape\texttt{qwen3-vl-plus}}) refuses 19/20 (95.0\%) yet matches defects in only 11/20 (55.0\%; 11/12 visual/geometric vs.\ 0/8 layer/sheet metadata) with 17/30 (56.7\%) compliant false positives. Across 15 identical parts, the same rules yield 15/15 {\upshape\texttt{PASS}} on AutoCAD~2025 versus 0~{\upshape\texttt{PASS}} / 2~{\upshape\texttt{FAIL}} / 13~{\upshape\texttt{UNKNOWN}} on SolidWorks~2025, where ablating {\upshape\texttt{UNKNOWN}} to {\upshape\texttt{PASS}} produces 13/15 (86.7\%) false passes. Threshold sensitivity sweeps and {\upshape\texttt{ISO\_216\_TIER1}} cross-profile evaluation corroborate parameter stability and standard reuse, alongside a mutation-purity criterion, an {\upshape\texttt{L0}}--{\upshape\texttt{L4}} taxonomy revealing a 56-percentage-point reversal across 24 repair runs, and a ratio-dispersion scaling criterion.
+Automated quality gates routinely suffer from silent false passes whenever binary pass-if-no-error aggregation folds missing parsers, unmet rule preconditions, or omitted artifact metadata into an apparent pass. In software and engineering pipelines driven by large language model (LLM) agents, where exception-free API calls and model self-reports are widely mistaken for deliverable validity, this silent-pass failure mode lets unverified artifacts slip through release gates unchecked. Addressing automated artifact gating in general, we formalize a fail-closed principle, \emph{abstention is not a pass}: defining a risk-monotone verdict partial order $\textnormal{\texttt{PASS}} \prec \textnormal{\texttt{UNKNOWN}} \prec \textnormal{\texttt{FAIL}}$, we prove soundness (any blocked check, all-inapplicable profile, or abstaining rule in {\upshape\texttt{CRITICAL\_RULES}} forces verdict $\succeq \textnormal{\texttt{UNKNOWN}}$) and necessity (removing critical-dimension escalation permits false passes under partial observability). Instantiating these semantics on heterogeneous CAD deliverables, we present {\upshape\texttt{cad-deliver-mcp}}, an offline deterministic gatekeeper integrating three-state verdicts ({\upshape\texttt{PASS}}/{\upshape\texttt{FAIL}}/{\upshape\texttt{UNKNOWN}}, exit codes 0/1/2), a three-layer orthogonal architecture ({\upshape\texttt{parsers/}} $\to$ pure-value {\upshape\texttt{ParsedDrawing}} $\to$ {\upshape\texttt{geometry/}} \& {\upshape\texttt{rules/}}, zero CAD runtime), a seven-role drafting ontology with six calibrated rules, and a SHA-256 two-phase commit MCP protocol. On a 50-drawing benchmark (15 native AutoCAD~2025, 15 programmatic compliant, and 20 defect injections), the gatekeeper achieves 20/20 exact-code recall (95\% Clopper--Pearson lower bound 86.1\%) and 0/30 false positives (upper bound 9.5\%) at 12.37~ms median latency ($p_{95}=50.75$~ms; 2.07~ms rule overhead), whereas static-syntax ({\upshape\texttt{G2.5}}, 0/20), {\upshape\texttt{LEGACY\_COMPAT}} (0/20), and AutoCAD {\upshape\texttt{.dws}} instrument-reach (0/20, no machine verdict) baselines detect none. Vision-language review ({\upshape\texttt{qwen3-vl-plus}}) refuses 19/20 (95.0\%) yet matches defects in only 11/20 (55.0\%; 11/12 visual/geometric vs.\ 0/8 layer/sheet metadata) with 17/30 (56.7\%) compliant false positives. Across 15 identical parts, the same rules yield 15/15 {\upshape\texttt{PASS}} on AutoCAD~2025 versus 0~{\upshape\texttt{PASS}} / 2~{\upshape\texttt{FAIL}} / 13~{\upshape\texttt{UNKNOWN}} on SolidWorks~2025, where ablating {\upshape\texttt{UNKNOWN}} to {\upshape\texttt{PASS}} produces 13/15 (86.7\%) false passes. Threshold sensitivity sweeps and {\upshape\texttt{ISO\_216\_TIER1}} cross-profile evaluation corroborate parameter stability and standard reuse, alongside a mutation-purity criterion, an {\upshape\texttt{L0}}--{\upshape\texttt{L4}} taxonomy revealing a 56-percentage-point reversal across 24 repair runs, and a ratio-dispersion scaling criterion.
 \end{abstract}
 
 \begin{highlights}
@@ -66,7 +66,7 @@ Pre-delivery pipelines for large language model (LLM) agents routinely equate ex
 \end{highlights}
 
 \begin{keyword}
-Pre-delivery verification gate \sep Three-state verification semantics \sep Abstention semantics \sep Fail-closed quality gates \sep LLM engineering agents \sep Model Context Protocol (MCP)
+Fail-closed quality gates \sep Pre-delivery verification gate \sep Three-state verification semantics \sep Abstention semantics \sep LLM engineering agents \sep Model Context Protocol (MCP)
 \end{keyword}
 
 \end{frontmatter}

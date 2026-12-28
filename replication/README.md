@@ -2,9 +2,9 @@
 
 This guide provides step-by-step instructions to reproduce every quantitative table, figure, ablation, parameter sweep, and test claim in:
 
-> **Abstention Is Not a Pass: A Three-State Pre-Delivery Verification Gate for LLM-Generated CAD Drawings**
+> **Abstention Is Not a Pass: Fail-Closed Quality Gates for LLM-Generated CAD Drawings**
 > Aochen Wang (School of Mechanical Engineering, Liuzhou Institute of Technology)
-> Submitted to *Journal of Systems and Software* (Elsevier)
+> Submitted to *Software Quality Journal* (Springer)
 
 Archival snapshot for this release (`v1.1.1`): **Zenodo DOI [10.5281/zenodo.24939174](https://doi.org/10.5281/zenodo.24939174)** (MIT License).
 
