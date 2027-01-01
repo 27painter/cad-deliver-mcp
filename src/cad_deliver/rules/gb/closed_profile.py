@@ -37,6 +37,30 @@ class ClosedProfileRule(BaseStandardRule):
     gb_ref = "GB/T 4457.2-2003"
     layer = "standard"
     default_severity = Severity.ERROR
+    codes = (Code.PROFILE_OPEN.value,)
+    summary = "Single-view profile outline must form closed loops with no dangling ends."
+    why = (
+        "Missing or slightly gapped contour segments plot as almost-correct drawings "
+        "that fail downstream CAM/area/plotting workflows. Enabled only in PROFILE_CLOSURE "
+        "because multi-view engineering drawings contain open edges by construction."
+    )
+    precondition_summary = "Requires outline segments to reach `geometry/topology.py` analysis (`PROFILE_CLOSURE` profile only)."
+    thresholds = "Endpoint neighbourhood snap tolerance 0.01 mm; dangling vertex has degree == 1."
+    evidence_fields = (
+        "open components / dangling ends / closed components / segments (count)",
+        "worst break (location)",
+    )
+    fix_hint = "Extend or add the missing segment so dangling endpoints meet within 0.01 mm."
+    code_docs = {
+        Code.PROFILE_OPEN.value: {
+            "summary": "Outline component contains one or more dangling endpoints (degree == 1).",
+            "fix": "Close the outline: extend or add the missing segment so the dangling ends meet within 0.01 mm.",
+            "example_bad": "benchmarks/fixtures/mutated/mut_05_profile_open.dxf",
+        },
+    }
+    example_bad = "benchmarks/fixtures/mutated/mut_05_profile_open.dxf"
+    example_good = "benchmarks/fixtures/gen/gen_01_a4_portrait.dxf"
+    version_added = "0.2.0"
 
     def precondition(self, drawing: ParsedDrawing) -> str | None:
         """Nothing to judge when no outline geometry reached the analysis."""

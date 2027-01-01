@@ -85,6 +85,21 @@ class BaseStandardRule(ABC):
     layer: Literal["geometry", "standard"] = "standard"
     default_severity: Severity = Severity.ERROR
 
+    # Documentation metadata — single source of truth for `rules`, `explain`,
+    # and auto-generated `docs/rules.md`.
+    codes: tuple[str, ...] = ()
+    summary: str = ""
+    why: str = ""
+    precondition_summary: str = ""
+    thresholds: str = ""
+    evidence_fields: tuple[str, ...] = ()
+    fix_hint: str = ""
+    code_docs: dict[str, dict[str, str]] = {}
+    example_bad: str = ""
+    example_good: str = ""
+    version_added: str = "0.2.0"
+    source: str = "builtin"
+
     @abstractmethod
     def check(self, drawing: ParsedDrawing, ctx: RuleContext) -> list[RuleResult]:
         """Return one result per assertion. Never raise on bad input."""

@@ -106,10 +106,46 @@ def test_standards_has_no_direct_cad_dependencies():
     assert not hits, f"standards.py must not import CAD libraries or parsers/: {hits}"
 
 
+def test_report_formats_has_no_direct_cad_dependencies():
+    """report_formats.py must render report dicts without importing CAD libs, parsers, or pipeline."""
+    rf_path = SRC / "report_formats.py"
+    assert rf_path.exists()
+    pipeline_re = re.compile(
+        r"^\s*(?:from\s+(?:\.|cad_deliver\.pipeline)\s+import\b.*pipeline"
+        r"|from\s+(?:\.|cad_deliver\.)pipeline\b"
+        r"|import\s+cad_deliver\.pipeline\b)"
+    )
+    hits = [
+        line.strip()
+        for line in rf_path.read_text(encoding="utf-8").splitlines()
+        if IMPORT_RE.match(line) or PARSER_IMPORT_RE.match(line) or pipeline_re.match(line)
+    ]
+    assert not hits, f"report_formats.py must not import CAD libraries, parsers/, or pipeline: {hits}"
+
+
+def test_waivers_has_no_direct_cad_dependencies():
+    """waivers.py must not import CAD libraries, parsers/, or pipeline."""
+    waivers_path = SRC / "waivers.py"
+    assert waivers_path.exists()
+    pipeline_re = re.compile(
+        r"^\s*(?:from\s+(?:\.|cad_deliver\.pipeline)\s+import\b.*pipeline"
+        r"|from\s+(?:\.|cad_deliver\.)pipeline\b"
+        r"|import\s+cad_deliver\.pipeline\b)"
+    )
+    hits = [
+        line.strip()
+        for line in waivers_path.read_text(encoding="utf-8").splitlines()
+        if IMPORT_RE.match(line) or PARSER_IMPORT_RE.match(line) or pipeline_re.match(line)
+    ]
+    assert not hits, f"waivers.py must not import CAD libraries, parsers/, or pipeline: {hits}"
+
+
 if __name__ == "__main__":
     test_no_new_direct_cad_dependencies()
     test_known_debt_is_still_accurate()
     test_parsers_are_the_only_openers()
     test_geometry_and_rules_do_not_import_parsers()
     test_standards_has_no_direct_cad_dependencies()
+    test_report_formats_has_no_direct_cad_dependencies()
+    test_waivers_has_no_direct_cad_dependencies()
     print("layering: ok (0 known debt)")

@@ -26,6 +26,32 @@ class BBoxDegenerateRule(BaseStandardRule):
     gb_ref = None
     layer = "geometry"
     default_severity = Severity.ERROR
+    codes = (Code.BBOX_DEGENERATE.value,)
+    summary = "Model-space geometry must have non-degenerate width and height."
+    why = (
+        "A bounding box collapsed to a point or a line plots as a blank sheet "
+        "even when the title block looks complete."
+    )
+    precondition_summary = "Requires parser-recorded model-space extents (`drawing.extents is not None`)."
+    thresholds = "width > 0.001 mm and height > 0.001 mm (MIN_EXTENT_MM = 1e-3)"
+    evidence_fields = ("bbox (measured)", "size (measured)", "entities (count)")
+    fix_hint = (
+        "Re-export the geometry: verify the part was not scaled to zero and that "
+        "the export did not drop model-space solids."
+    )
+    code_docs = {
+        Code.BBOX_DEGENERATE.value: {
+            "summary": "Model-space geometry collapsed to a point or a single line.",
+            "fix": (
+                "Re-export the geometry with non-zero width and height; check that "
+                "the part was not scaled to zero and that solids were not dropped."
+            ),
+            "example_bad": "benchmarks/fixtures/mutated/mut_01_bbox_point.dxf",
+        },
+    }
+    example_bad = "benchmarks/fixtures/mutated/mut_01_bbox_point.dxf"
+    example_good = "benchmarks/fixtures/real/PART-001.DXF"
+    version_added = "0.2.0"
 
     def precondition(self, drawing: ParsedDrawing) -> str | None:
         if drawing.extents is None:

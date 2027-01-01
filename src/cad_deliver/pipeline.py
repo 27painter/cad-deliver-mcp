@@ -18,15 +18,18 @@ from __future__ import annotations
 
 import os
 import traceback
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
-from .core import KIND_BY_EXT, MIN_BYTES, sha256
+from .core import CRITICAL_RULES, FIX_HINTS, KIND_BY_EXT, MIN_BYTES, sha256
 from .geometry import dxf_checks, model_checks, pdf_checks, review_checks, step_checks, topology
 from .models import Check, ParsedDrawing, Severity, Verdict
 from .parsers import dxf as dxf_parser
 from .parsers import pdf as pdf_parser
 from .rules import DEFAULT_PROFILE, PROFILES, RuleResult, run_profile
+from .waivers import Waiver
 
 
 def classify(path: str) -> str | None:
@@ -36,54 +39,10 @@ def classify(path: str) -> str | None:
     return KIND_BY_EXT.get(os.path.splitext(name)[1])
 
 
-# A failure without an action is a complaint. The rule layer carries its own
-# `fix` on every RuleResult; the geometry layer was written before that idea, so
-# its check ids get a hint here rather than being left as "something is wrong".
-FIX_HINTS: dict[str, str] = {
-    "file.size": "the file is too small to be the artefact it claims to be; re-export it",
-    "dxf.parsed": "install ezdxf, or run deliver with the interpreter that has it",
-    "drawing.entities": "the drawing has no geometry in model space; re-export the drawing",
-    "drawing.dimensions": "add real DIMENSION entities — text plus a leader is not a dimension",
-    "drawing.units": "set $INSUNITS to the drawing unit (4 = mm) before saving",
-    "drawing.sheets": "put the view and a title block on a paper-space layout",
-    "drawing.sheet": "set the layout paper to an ISO 216 sheet (A4–A0)",
-    "drawing.scale": "write 比例 1:x on the sheet, or set the plot scale",
-    "drawing.titleblock": "insert a title block on the sheet",
-    "drawing.lineweights": "give the outline and the thin lines different layer lineweights",
-    "drawing.fonts": "point the text style at a CJK font (仿宋/宋体) before plotting",
-    "drawing.dim_overlap": "move dimension texts apart — overlapping values cannot be read",
-    "drawing.dim_values": "fix the dimension text, or fix the geometry it annotates, so the two agree",
-    "step.schema": "re-export as AP214 or AP242",
-    "step.entities": "the export carries almost no geometry; re-export the solid",
-    "step.bbox": "the exported points have no extent; the part may have been scaled or empty",
-    "pdf.parsed": "install pymupdf, or run deliver with the interpreter that has it",
-    "pdf.pages": "the PDF has no pages; re-plot the drawing",
-    "review.status": "re-run the review until it passes, or read its issues",
-    "review.issues": "resolve the issues the review reported",
-    "review.checks": "produce the review report with its checks block, not just a verdict",
-    "review.previews": "export the preview views and confirm they are not blank",
-    "review.outputs": "confirm the expected output files were actually written",
-    "review.previews_on_disk": "keep the preview images next to the review report",
-}
-
-
 def fix_for(check: Check) -> str | None:
     if check.ok:
         return None
     return FIX_HINTS.get(check.ident)
-
-
-# Rules whose abstention leaves a compliance dimension unverified. A file that on
-# one of these says "does not apply" cannot be called compliant — only "not shown
-# to be wrong", which is the UNKNOWN verdict.
-CRITICAL_RULES = frozenset(
-    {
-        "gb.title_block",
-        "gb.sheet_size",
-        "gb.layer_taxonomy",
-        "gb.closed_profile",
-    }
-)
 
 
 @dataclass
@@ -292,6 +251,254 @@ def verify_file(
 
 
 # ---------------------------------------------------------------- many files
+
+
+@dataclass
+class Summary:
+    """Single-source-of-truth delivery aggregation shared by CLI and MCP."""
+
+    verdict: Verdict
+    counts: dict[str, int]
+    missing: list[str]
+    blocked: list[dict]
+    waived: list[dict]
+    waiver_issues: list[dict]
+    abstained: bool = False
+
+
+def summarize(
+    verdicts: Sequence[FileVerdict],
+    *,
+    required: Sequence[str] = (),
+    waivers: Sequence[Waiver] | None = None,
+    waiver_error: str | None = None,
+    strict_waivers: bool = False,
+    today: date | None = None,
+    base_dir: str | None = None,
+    source_paths: dict[str, str] | None = None,
+    allow_empty: bool = False,
+) -> Summary:
+    """Aggregate file verdicts, required kinds, and waivers into one Summary.
+
+    Waivers apply ONLY to judged ERROR-level findings (`ok is False`,
+    `severity == "error"`, and for rules `applicable is True`). BLOCKED checks
+    and critical rule abstentions (UNKNOWN) can never be waived into PASS.
+    """
+    current_date = today or date.today()
+    waiver_list = list(waivers or ())
+    src_map = source_paths or {}
+
+    checked_verdicts = [v for v in verdicts if v.kind != "other"]
+    active_verdicts = checked_verdicts if checked_verdicts else list(verdicts)
+
+    present = {v.kind for v in checked_verdicts}
+    missing = [kind for kind in required if kind not in present]
+
+    blocked_items: list[dict] = []
+    waived: list[dict] = []
+    waiver_issues: list[dict] = []
+    matched_indices: set[int] = set()
+    expired_reported: set[int] = set()
+
+    if waiver_error is not None:
+        waiver_issues.append(
+            {
+                "id": "waiver.config",
+                "code": "E_WAIVER_CONFIG",
+                "severity": Severity.BLOCKED.value,
+                "detail": waiver_error,
+            }
+        )
+        blocked_items.append(
+            {"path": "", "id": "waiver.config", "detail": waiver_error}
+        )
+
+    def _find_waiver(
+        path: str, code: str, rule_id: str | None, evidence: list[dict]
+    ) -> tuple[int, Waiver] | None:
+        if waiver_error is not None or not waiver_list:
+            return None
+        source_path = src_map.get(path)
+        for idx, w in enumerate(waiver_list):
+            if w.matches_finding(
+                path=path,
+                code=code,
+                rule=rule_id,
+                evidence=evidence,
+                base_dir=base_dir,
+                source_path=source_path,
+            ):
+                return idx, w
+        return None
+
+    remaining_errors = 0
+    warnings = 0
+    abstained = False
+
+    for v in active_verdicts:
+        for check in v.checks:
+            if check.ok:
+                continue
+            if check.severity == Severity.WARNING.value:
+                warnings += 1
+            elif check.severity == Severity.BLOCKED.value:
+                blocked_items.append(
+                    {"path": v.path, "id": check.ident, "detail": check.detail}
+                )
+            elif check.severity == Severity.ERROR.value:
+                hit = _find_waiver(v.path, check.ident, None, [])
+                if hit is not None:
+                    idx, w = hit
+                    matched_indices.add(idx)
+                    if w.expires < current_date:
+                        remaining_errors += 1
+                        if idx not in expired_reported:
+                            expired_reported.add(idx)
+                            waiver_issues.append(
+                                {
+                                    "code": "E_WAIVER_EXPIRED",
+                                    "severity": Severity.ERROR.value,
+                                    "detail": (
+                                        f"waiver for {w.code or w.rule} ({w.file_glob}) "
+                                        f"expired on {w.expires.isoformat()}"
+                                    ),
+                                    "waiver": w.as_dict(),
+                                }
+                            )
+                    else:
+                        waived.append(
+                            {
+                                "file": os.path.basename(v.path),
+                                "path": v.path,
+                                "code": check.ident,
+                                "rule": None,
+                                "severity": Severity.ERROR.value,
+                                "detail": check.detail,
+                                "evidence": [],
+                                "fix": fix_for(check),
+                                "reason": w.reason,
+                                "owner": w.owner,
+                                "expires": w.expires.isoformat(),
+                                "waiver_file": w.file_glob,
+                                "source": w.source,
+                            }
+                        )
+                else:
+                    remaining_errors += 1
+
+        skipped = [r for r in v.rules if not r.applicable]
+        if any(r.rule_id in CRITICAL_RULES for r in skipped) or (
+            v.rules and all(not r.applicable for r in v.rules)
+        ):
+            abstained = True
+
+        for r in v.rules:
+            if not r.applicable or r.ok:
+                continue
+            if r.severity is Severity.WARNING:
+                warnings += 1
+            elif r.severity is Severity.BLOCKED:
+                blocked_items.append({"path": v.path, "id": r.code, "detail": r.detail})
+            elif r.severity is Severity.ERROR:
+                ev_dicts = [e.__dict__ for e in r.evidence]
+                hit = _find_waiver(v.path, r.code, r.rule_id, ev_dicts)
+                if hit is not None:
+                    idx, w = hit
+                    matched_indices.add(idx)
+                    if w.expires < current_date:
+                        remaining_errors += 1
+                        if idx not in expired_reported:
+                            expired_reported.add(idx)
+                            waiver_issues.append(
+                                {
+                                    "code": "E_WAIVER_EXPIRED",
+                                    "severity": Severity.ERROR.value,
+                                    "detail": (
+                                        f"waiver for {w.code or w.rule} ({w.file_glob}) "
+                                        f"expired on {w.expires.isoformat()}"
+                                    ),
+                                    "waiver": w.as_dict(),
+                                }
+                            )
+                    else:
+                        waived.append(
+                            {
+                                "file": os.path.basename(v.path),
+                                "path": v.path,
+                                "code": r.code,
+                                "rule": r.rule_id,
+                                "severity": Severity.ERROR.value,
+                                "detail": r.detail,
+                                "evidence": ev_dicts,
+                                "fix": r.fix,
+                                "reason": w.reason,
+                                "owner": w.owner,
+                                "expires": w.expires.isoformat(),
+                                "waiver_file": w.file_glob,
+                                "source": w.source,
+                            }
+                        )
+                else:
+                    remaining_errors += 1
+
+    if waiver_error is None:
+        for idx, w in enumerate(waiver_list):
+            if idx not in matched_indices:
+                waiver_issues.append(
+                    {
+                        "code": "W_WAIVER_STALE",
+                        "severity": (
+                            Severity.ERROR.value if strict_waivers else Severity.WARNING.value
+                        ),
+                        "detail": (
+                            f"waiver for {w.code or w.rule} ({w.file_glob}) matched no finding"
+                        ),
+                        "waiver": w.as_dict(),
+                    }
+                )
+
+    waiver_err_count = sum(
+        1 for wi in waiver_issues if wi["severity"] == Severity.ERROR.value
+    )
+    waiver_warn_count = sum(
+        1 for wi in waiver_issues if wi["severity"] == Severity.WARNING.value
+    )
+
+    failures = remaining_errors + len(missing) + waiver_err_count
+    if not verdicts and not allow_empty:
+        # A job that produced nothing must never report success.
+        failures += 1
+
+    total_warnings = warnings + waiver_warn_count
+    total_blocked = len(blocked_items)
+    crashed = [v for v in verdicts if v.crashed]
+
+    if waiver_error is not None:
+        verdict = Verdict.UNKNOWN
+    elif failures or crashed:
+        verdict = Verdict.FAIL
+    elif total_blocked or abstained:
+        verdict = Verdict.UNKNOWN
+    else:
+        verdict = Verdict.PASS
+
+    counts = {
+        "files": len(verdicts),
+        "checked": len(checked_verdicts),
+        "failures": failures,
+        "warnings": total_warnings,
+        "blocked": total_blocked,
+        "waived": len(waived),
+    }
+    return Summary(
+        verdict=verdict,
+        counts=counts,
+        missing=missing,
+        blocked=blocked_items,
+        waived=waived,
+        waiver_issues=waiver_issues,
+        abstained=abstained,
+    )
 
 
 def verify_paths(

@@ -9,6 +9,44 @@ Version `1.0.0` is the first release where every number quoted in the README can
 be reproduced from a file committed to this repository. Earlier releases could
 not make that claim, which is the whole point of the project.
 
+## [1.4.1] — 2027-01-01
+
+### Added
+
+- **Rule documentation metadata on `BaseStandardRule`:** Added `codes`, `summary`, `why`, `precondition_summary`, `thresholds`, `evidence_fields`, `fix_hint`, `code_docs`, `example_bad`, `example_good`, `version_added`, and `source` across all 6 built-in rules covering all 15 `Code` enum values as a single source of truth.
+- **Catalog, `explain`, and doc generation (`cad_deliver/rules/registry.py`):** Enriched `registry_snapshot()` and added `rules_catalog()`, `explain_identifier()`, `suggest_identifiers()`, and `render_rules_markdown()`.
+- **CLI subcommands (`cad_deliver/cli.py`):** Added `cad-deliver rules [--json]` and `cad-deliver explain <CODE|rule_id> [--json]` (unknown IDs exit `1` with close-match suggestions on stderr).
+- **MCP resource (`cad_deliver/server.py`):** Added read-only `deliver://rules` resource exposing `rules_catalog()`.
+- **Generated docs & drift test (`scripts/gen_rules_doc.py`, `docs/rules.md`, `tests/test_rules_doc.py`):** Added generator script with `--check` mode, generated `docs/rules.md`, and added tests asserting doc/registry sync, explainability of every `Code` / rule / `FIX_HINTS` entry, fixture example existence, CLI stability, unknown-ID suggestions, and `deliver://rules` parity. Also added `test_all_codes_covered_by_registered_rules()` in `tests/test_rules.py`.
+
+## [1.4.0] — 2027-01-01
+
+### Added
+
+- **Waivers (`cad_deliver/waivers.py`, `docs/waivers.md`):** Added TOML waiver loading, validation, auto-discovery (`.cad-deliver-waivers.toml`), and finding matching by `code` / `rule`, file glob, and optional `match.handle`. Waivers require a non-blank `reason`, a valid ISO `expires` date, and known `code` / `rule` identifiers; they suppress judged `ERROR`-level failures only (moving them to `waived[]` with evidence, fix, reason, owner, and expiry preserved) and can never waive `BLOCKED` checks or critical rule abstentions (`UNKNOWN`).
+- **Waiver CLI options (`cad_deliver/cli.py`):** Added `--waivers <file>`, `--strict-waivers` (upgrades `W_WAIVER_STALE` to `error`), and `--show-suppressed` (prints waived entries in `tty` output). Auto-discovered `.cad-deliver-waivers.toml` files are skipped during artefact collection.
+- **MCP two-phase waiver pinning (`cad_deliver/state_machine.py`, `cad_deliver/server.py`):** `deliver_stage()` pins `waivers_path` and `waivers_sha256` (explicit or auto-discovered), `deliver_verify()` accepts `strict_waivers`, and `store.verify_hashes()` re-hashes the waiver file before both verify and commit (`E_HASH_CHANGED` on tampering). `deliver://audit/{id}` exposes `waivers_path`, `waivers_sha256`, `waived`, `waiver_issues`, and `counts.waived`.
+- **Tests (`tests/test_waivers.py`):** Added 7 CLI/MCP parity tests covering active hit + handle match + evidence preservation, `E_WAIVER_EXPIRED`, unknown `code`/`rule` (`waiver.config` → `UNKNOWN`), `W_WAIVER_STALE` warning & `--strict-waivers`, blank `reason` / bad date, refusal to waive `BLOCKED`/`UNKNOWN`, auto-discovery, and post-verify waiver tamper detection. Added `waivers.py` layering assertion to `tests/test_layering.py`.
+
+### Changed
+
+- **Single verdict aggregation (`pipeline.summarize`):** Unified CLI (`cli.build_report`) and MCP (`server.deliver_verify`) aggregation into a single `pipeline.summarize() -> Summary` kernel returning `{verdict, counts, missing, blocked, waived, waiver_issues, abstained}`. `delivery.json` adds `waived[]`, `waiver_issues[]`, and `counts.waived` (all existing keys unchanged).
+- **Machine-readable waiver reporting (`cad_deliver/report_formats.py`):** Waived `ERROR` findings are excluded from active failures across SARIF 2.1.0, GitHub annotations, and JUnit XML, while `waiver.config` (`BLOCKED`/`UNKNOWN`), `E_WAIVER_EXPIRED`, and `W_WAIVER_STALE` are emitted across all formats.
+
+## [1.3.0] — 2027-01-01
+
+### Added
+
+- **Multi-format stdout renderers (`cad_deliver/report_formats.py`):** Added pure functions `to_sarif(report)`, `to_github(report)`, and `to_junit(report)` that consume `cli.build_report()` dicts without importing CAD libraries, `parsers/`, or `pipeline`.
+- **`--format` CLI option (`cad_deliver/cli.py`):** Added `--format tty|json|sarif|junit|github` (default `tty`). `delivery.json` is still always written to `--out` with its unchanged contract; `--format` controls stdout rendering only. `--json` is preserved as an alias for `--format json` (and rejected when combined with a conflicting `--format`), and `--quiet` only suppresses verbose `tty` output.
+- **Three-state semantics across machine formats:** `BLOCKED` checks and critical rule abstentions (`NOT_APPLICABLE`) map to `level: "error"` with `properties: {verdict: "UNKNOWN", blocked: true}` in SARIF 2.1.0 (never `"note"`), `::error` with an `UNKNOWN:` prefix in GitHub Actions annotations (omitting `line=` rather than fabricating line numbers), and `<error type="UNKNOWN">` in JUnit XML (never `<skipped>`).
+- **SARIF 2.1.0 schema validation tests (`tests/test_report_formats.py`):** Vendored the OASIS SARIF 2.1.0 schema under `tests/schemas/sarif-schema-2.1.0.json` and added tests verifying format consistency across `benchmarks/fixtures/real` and `real_sw`, `logicalLocations` mapping (e.g. handle `D4`), `UNKNOWN`/`BLOCKED` semantics, `--json` alias / `--quiet` / conflict handling, and `delivery.empty` / `delivery.missing` cases. Added `jsonschema>=4` to the `dev` extra.
+
+### Changed
+
+- **Shared constants in `core.py`:** Moved `FIX_HINTS` and `CRITICAL_RULES` from `pipeline.py` to `core.py` (re-exported by `pipeline.py`) so `report_formats.py` stays decoupled from `parsers/` and CAD libraries; added a layering assertion in `tests/test_layering.py`.
+- **Direct `sys.stdout` writes in `cli.py`:** Routed CLI stdout output directly through `sys.stdout.write` so importing `cad_deliver.server` (which redirects `builtins.print` to `stderr` for MCP stdio isolation) cannot misdirect CLI output.
+
 ## [1.2.0] — 2026-12-26
 
 > **Note:** `v1.1.1` is the archived paper evaluation snapshot (Zenodo `10.5281/zenodo.24939174`, `4,993` core LOC / `96` tests / `2,814` test LOC). Starting from `1.2.0`, `half`-mode value checks use field extraction instead of full-text regex, `not_checked` is populated for both `normal` and `half`, and three optional-declaration checks (`heat_treatment`, `surface_treatment`, `general_tolerance`) plus single-tolerance fit checks (`φ40H7`) are enabled.

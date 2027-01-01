@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cad-deliver-mcp"
-version = "1.2.0"
+version = "1.4.1"
 description = "Pre-delivery gatekeeper for CAD files: stage, verify offline, then commit. MCP server plus a CLI."
 readme = "README.md"
 license = "MIT"
@@ -44,7 +44,7 @@ dependencies = [
 mcp = ["mcp>=1.20,<2"]
 # The suites also run as plain scripts (`python tests/test_rules.py`), so pytest is
 # a convenience for collection, not a requirement.
-dev = ["mcp>=1.20,<2", "pytest>=8"]
+dev = ["mcp>=1.20,<2", "pytest>=8", "jsonschema>=4"]
 
 [project.scripts]
 cad-deliver = "cad_deliver.cli:main"

@@ -90,6 +90,10 @@ class StagingRecord:
     reason: str | None = None
     code: str | None = None
     history: list[dict] = field(default_factory=list)
+    waivers_path: str | None = None
+    waivers_sha256: str | None = None
+    waived: list[dict] = field(default_factory=list)
+    waiver_issues: list[dict] = field(default_factory=list)
 
     # -------------------------------------------------------------- helpers
 
@@ -144,6 +148,7 @@ class StagingStore:
         sources: Iterable[str | os.PathLike],
         profile: str,
         logical_names: Iterable[str] | None = None,
+        waivers_path: str | os.PathLike | None = None,
     ) -> StagingRecord:
         """Copy the sources into a new staging folder and hash them.
 
@@ -151,6 +156,15 @@ class StagingStore:
         and commit must compare against what was *staged*, not against whatever
         is on disk later.
         """
+        resolved_waivers_path: str | None = None
+        waivers_sha: str | None = None
+        if waivers_path is not None:
+            wp = Path(waivers_path)
+            if not wp.is_file():
+                raise FileNotFoundError(f"waivers file not found: {wp}")
+            resolved_waivers_path = str(wp.resolve())
+            waivers_sha = digest(wp)
+
         source_list = [Path(source) for source in sources]
         names = list(logical_names) if logical_names is not None else None
         resolved_entries: list[tuple[Path, str]] = []
@@ -199,6 +213,8 @@ class StagingStore:
             created_at=now,
             updated_at=now,
             files=staged,
+            waivers_path=resolved_waivers_path,
+            waivers_sha256=waivers_sha,
         )
         record.touch(f"staged {len(staged)} file(s) with profile {profile}")
         self.save(record)
@@ -239,6 +255,10 @@ class StagingStore:
                 continue
             if digest(path) != item.sha256:
                 changed.append(item.name)
+        if record.waivers_path and record.waivers_sha256:
+            wp = Path(record.waivers_path)
+            if not wp.is_file() or digest(wp) != record.waivers_sha256:
+                changed.append(f"waivers:{wp.name}")
         return changed
 
     # ------------------------------------------------------------ housekeeping

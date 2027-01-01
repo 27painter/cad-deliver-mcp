@@ -22,8 +22,12 @@ from .registry import (
     SEVERITY_PROFILES,
     available_profiles,
     context_for,
+    explain_identifier,
     registry_snapshot,
+    render_rules_markdown,
+    rules_catalog,
     run_profile,
+    suggest_identifiers,
 )
 from .taxonomy import ALIASES, ROLE_PRIORITY, LayerRole, Match, classify, normalise
 
@@ -48,9 +52,13 @@ __all__ = [
     "available_profiles",
     "classify",
     "context_for",
+    "explain_identifier",
     "get_rule",
     "normalise",
     "register_rule",
     "registry_snapshot",
+    "render_rules_markdown",
+    "rules_catalog",
     "run_profile",
+    "suggest_identifiers",
 ]

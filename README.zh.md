@@ -112,13 +112,15 @@ src/cad_deliver/
 ├── standards.py       # 半交付模式：取值必须来自 standards.json
 ├── pipeline.py        # 核验内核：一个路径进，一个判定出
 ├── state_machine.py   # STAGED / VERIFIED / COMMITTED + 持久化审计库
-├── server.py          # MCP stdio 接口：5 个工具 + 1 个审计资源
+├── server.py          # MCP stdio 接口：5 个工具 + 2 个只读资源（audit、rules）
 ├── rules/             # 可插拔的制图标准规则
 │   ├── base.py        #   BaseStandardRule(ABC) + 注册表
 │   ├── codes.py       #   稳定的机器码（E_… / W_…）
 │   ├── taxonomy.py    #   cad_deliver.taxonomy 的兼容再导出
 │   ├── registry.py    #   PROFILES + SEVERITY_PROFILES + 执行器
 │   └── gb/            #   GB/T 14689 幅面、GB/T 4457.2 图层与闭合、GB/T 10609.1 标题栏
+├── waivers.py         # TOML 豁免模型、校验、自动发现与匹配器
+├── report_formats.py  # SARIF 2.1.0、GitHub 注解与 JUnit XML 渲染器
 └── cli.py             # 由 dsh-sw-cad 调用的向后兼容命令行
 ```
 
@@ -210,12 +212,36 @@ python -c "import glob, os, subprocess, sys, tempfile; out=os.path.join(tempfile
 
 ```bash
 cad-deliver <目录|文件>... [--profile LEGACY_COMPAT|GB_T_TIER1|GEOMETRY_ONLY] \
-                            [--require drawing,pdf] [--out delivery.json] [--json] [--quiet]
+                            [--require drawing,pdf] [--out delivery.json] \
+                            [--waivers file.toml] [--strict-waivers] [--show-suppressed] \
+                            [--format tty|json|sarif|junit|github] [--json] [--quiet]
 ```
+
+* **豁免（Waiver）：** 目标目录下的 `.cad-deliver-waivers.toml` 会自动发现（也可通过 `--waivers <file>` 显式指定）。豁免只作用于已判定的 `ERROR` 级失败，`BLOCKED` 检查与关键规则弃权（`UNKNOWN`）绝不允许被豁免成 `PASS`。完整字段与状态说明见 [docs/waivers.md](docs/waivers.md)。
+* **规则目录与解释：** 运行 `cad-deliver rules [--json]` 查看全部规则与内置检查，或运行 `cad-deliver explain <CODE|rule_id> [--json]` 查询标准条款、前置条件、阈值、证据字段、修复建议与夹具示例（同样可通过 MCP 只读资源 `deliver://rules` 及自动生成的 [docs/rules.md](docs/rules.md) 获取）。
 
 * **默认 profile 的差异：** 命令行默认 `LEGACY_COMPAT`，让现有的 `dsh-sw-cad` 工作流保持完全一致的
   向后兼容；而 MCP 服务端默认 `GB_T_TIER1`，让 agent 一接入就处于严格门禁之下。`normal` 与 `half`
   作为 `LEGACY_COMPAT` 的旧写法仍然接受。
+
+### 输出格式（`--format`）
+
+`delivery.json` **永远**按原契约写入 `--out`；`--format` 只决定 **stdout 的渲染**，`--json` 保留为
+`--format json` 的别名。`--quiet` 只压制 `tty` 的详细输出，不影响机器可读格式。
+
+| 格式 | 面向场景 | 说明 |
+| :--- | :--- | :--- |
+| **`tty`** *(默认)* | 终端 / 人工阅读 | 保持原有逐文件输出与裁决尾行 |
+| **`json`** | 脚本 / `--json` 别名 | 向 stdout 输出与 `delivery.json` 相同的 JSON |
+| **`sarif`** | IDE / GitHub code scanning | 经 OASIS schema 校验的 SARIF 2.1.0；相对路径 + `handle`/`location` 映射至 `logicalLocations` |
+| **`github`** | GitHub Actions PR 注解 | 输出 `::error` / `::warning`（相对路径 `file=` 与 `title=`）；CAD 无行号，省略 `line=` 不编造 |
+| **`junit`** | CI 测试面板 | 每文件一个 `<testcase>`（`FAIL` → `<failure>`、`UNKNOWN` → `<error>`、告警 → `<system-out>`、`skipped="0"`） |
+
+**为何 `BLOCKED` / `UNKNOWN` 映射为 `error`（绝不是 `note` 或 `skipped`）：** SARIF 的 `level`
+只有 `error` / `warning` / `note`，而 CI 面板通常把 JUnit `<skipped>` 当成通过。未检查或关键规则
+弃权不等于通过，因此 `report_formats.py` 在 SARIF 中输出 `level: "error"` 与
+`properties: {verdict: "UNKNOWN", blocked: true}`，在 GitHub 注解中输出带 `UNKNOWN:` 前缀的
+`::error`，在 JUnit 中输出 `<error type="UNKNOWN">`。
 
 | 退出码 | 含义 |
 | :---: | :--- |
@@ -268,6 +294,9 @@ python tests/test_rules.py
 * `tests/test_server.py` —— 端到端 `stage → verify → commit`、SHA-256 篡改拒绝、同名冲突拒绝
 * `tests/test_verdict_aggregation.py` —— 弃权传播（`UNKNOWN`）、未知类型阻断及重名拒绝（CLI 与 MCP）
 * `tests/test_cr_batches.py` —— 损坏 PDF 阻断、多路径暂存、TTL 清理、GBK/UTF-8 编码告警、`dim_text` 去重、单次 STEP 遍历、多页 PDF 与目标路径白名单
+* `tests/test_rules_doc.py` —— `docs/rules.md` 与注册表同步断言、`rules` / `explain` 命令稳定性、未知 ID 提示、示例夹具存在性及 `deliver://rules` 一致性
+* `tests/test_waivers.py` —— 豁免命中、过期、stale、未知 code/rule、空 reason、防绕过 `UNKNOWN` 与篡改检测（CLI 与 MCP 一致）
+* `tests/test_report_formats.py` —— SARIF 2.1.0 schema 校验、`real` / `real_sw` 五格式一致性、`UNKNOWN` / `BLOCKED` 语义及 `--format` / `--json` / `--quiet` 行为
 * `tests/test_legacy_compat.py` —— 退出码 `0 / 1 / 2` 与 `LEGACY_COMPAT` 门禁一致性
 * `tests/test_packaging.py` —— 版本一致性，以及 PyPI 会在上传时拒绝的分类器
 
@@ -285,15 +314,22 @@ python tests/test_rules.py
 
 ## 版本
 
-### 1.1.1
+### 1.4.1
 
-在 `benchmarks/` 下新增三项只读修稿扩展脚本与结果表（`ablate_binary_gate.py` →
-`binary_gate_ablation.csv`、`sweep_thresholds.py` → `threshold_sensitivity.csv`、
-`eval_iso_profile.py` → `iso216_profile.csv`），不修改原有夹具与冻结 CSV；同步论文源码
-（`paper/main.tex`、`paper/references.bib`），并在 Zenodo 完成永久归档（`10.5281/zenodo.24939174`）。
+在 `BaseStandardRule` 上补齐规则文档元数据，新增 `cad-deliver rules [--json]` 与
+`cad-deliver explain <CODE|rule_id> [--json]` 子命令、只读 MCP 资源 `deliver://rules`，
+以及由注册表自动生成的 [docs/rules.md](docs/rules.md)（`scripts/gen_rules_doc.py --check`），
+并由 `tests/test_rules_doc.py` 守护所有 `Code` 与规则均可查询且文档同步。
 
 <details>
 <summary>更早版本</summary>
+
+- **1.4.0** — 将 CLI 与 MCP 裁决聚合统一收敛至 `pipeline.summarize()`，并新增可审计的 TOML 豁免机制（`cad_deliver/waivers.py`、[docs/waivers.md](docs/waivers.md)）：支持必填 `reason`、`expires`、`W_WAIVER_STALE` / `--strict-waivers`、自动发现、`--show-suppressed` 及 MCP 两阶段 SHA-256 锁定；`BLOCKED` / `UNKNOWN` 绝不可被豁免为 `PASS`。
+
+- **1.3.0** — 新增 `--format tty|json|sarif|junit|github` 多格式 stdout 输出（`cad_deliver/report_formats.py`），`delivery.json` 仍按原契约写入 `--out`，`--json` 保留为 `--format json` 别名；`BLOCKED` / `UNKNOWN` 在 SARIF 2.1.0 / GitHub 注解中映射为 `error`，在 JUnit 中映射为 `<error type="UNKNOWN">`（绝非 `note` / `skipped`）；`FIX_HINTS` 与 `CRITICAL_RULES` 下沉至 `core.py`。
+
+- **1.2.0** — 将 `half` 模式材料检查改为字段提取（`材料` / `MATERIAL`），新增三项可选声明检查（`heat_treatment`、`surface_treatment`、`general_tolerance`）及单公差配合检查（`φ40H7`），并在 `normal` 与 `half` 两种模式下均填充 `not_checked`。
+- **1.1.1** — 在 `benchmarks/` 下新增三项只读修稿扩展脚本与结果表（`ablate_binary_gate.py` → `binary_gate_ablation.csv`、`sweep_thresholds.py` → `threshold_sensitivity.csv`、`eval_iso_profile.py` → `iso216_profile.csv`），不修改原有夹具与冻结 CSV；同步论文源码（`paper/main.tex`、`paper/references.bib`），并在 Zenodo 完成永久归档（`10.5281/zenodo.24939174`）。
 
 - **1.1.0** — 新增 `deliver_list` / `deliver_abort` MCP 工具、`CAD_DELIVER_ALLOWED_TARGETS` 目标路径白名单、GBK/UTF-8 编码告警（`dxf.encoding`）、CI 真实夹具门禁与 `benchmarks/results/1.1.0/` 快照；去重 `models.analyse_dim_texts`，以显式 `delivery_mode` 取代全局 `standards.PROFILE`，改为单次 STEP 遍历与多页 PDF 检查，将损坏 PDF 统一判为 `UNKNOWN`（退出码 `2`），接入暂存 TTL 清理与图层名 Unicode 连字符归一化。
 - **1.0.2** — 修复 CLI 与 MCP 两侧的规则弃权（`UNKNOWN`）传播（`CRITICAL_RULES` 弃权不再退化为 `PASS`），将不支持的文件类型阻断为 `UNKNOWN`（`file.kind`），拒绝跨子目录重名覆盖（`E_DUPLICATE_NAME`），并新增 `tests/test_verdict_aggregation.py`。

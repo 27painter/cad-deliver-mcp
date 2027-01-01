@@ -27,12 +27,26 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from pathlib import Path
 
 from .core import KIND_BY_EXT
 from .models import Verdict
-from .pipeline import verify_file
-from .rules import available_profiles
+from .pipeline import summarize, verify_file
+from .report_formats import to_github, to_junit, to_sarif
+from .rules import (
+    available_profiles,
+    explain_identifier,
+    rules_catalog,
+    suggest_identifiers,
+)
+from .waivers import (
+    DEFAULT_WAIVERS_FILENAME,
+    Waiver,
+    WaiverConfigError,
+    discover_waivers,
+    load_waivers,
+)
 
 # Rules first, then the two delivery modes kept for compatibility.
 PROFILE_CHOICES = [
@@ -42,6 +56,7 @@ PROFILE_CHOICES = [
     "normal",
     "half",
 ]
+FORMAT_CHOICES = ("tty", "json", "sarif", "junit", "github")
 DEFAULT_PROFILE = "LEGACY_COMPAT"
 DELIVERY_MODES = {"normal", "half"}
 
@@ -73,10 +88,13 @@ def classify(path: str) -> str | None:
 
 def collect(targets: list[str]) -> list[str]:
     files: list[str] = []
+    waivers_lower = DEFAULT_WAIVERS_FILENAME.lower()
     for target in targets:
         if os.path.isdir(target):
             for root, _dirs, names in os.walk(target):
                 for name in names:
+                    if name.lower() == waivers_lower:
+                        continue
                     files.append(os.path.join(root, name))
         elif os.path.isfile(target):
             files.append(target)
@@ -92,6 +110,11 @@ def build_report(
     delivery_mode: str,
     targets: list[str],
     required: list[str],
+    *,
+    waivers: list[Waiver] | None = None,
+    waiver_error: str | None = None,
+    strict_waivers: bool = False,
+    today: date | None = None,
 ) -> dict:
     """Assemble the delivery.json shape dsh-sw-cad 2.2.0 produced, plus rules.
 
@@ -99,30 +122,15 @@ def build_report(
     of error-severity findings, `blocked` still the count of checks that could
     not run) because reports already saved elsewhere must stay readable.
     """
+    summary = summarize(
+        verdicts,
+        required=required,
+        waivers=waivers,
+        waiver_error=waiver_error,
+        strict_waivers=strict_waivers,
+        today=today,
+    )
     checked_verdicts = [v for v in verdicts if v.kind != "other"]
-    active_verdicts = checked_verdicts if checked_verdicts else verdicts
-
-    failures = sum(len(v.errors) for v in active_verdicts)
-    warnings = sum(len(v.warnings) for v in active_verdicts)
-    blocked = sum(len(v.blocked) for v in active_verdicts)
-
-    present = {v.kind for v in checked_verdicts}
-    missing = [kind for kind in required if kind not in present]
-    failures += len(missing)
-
-    if not verdicts:
-        # A job that produced nothing must never report success.
-        failures += 1
-
-    crashed = [v for v in verdicts if v.crashed]
-    if failures or crashed:
-        verdict = Verdict.FAIL
-    elif blocked:
-        verdict = Verdict.UNKNOWN
-    elif any(v.verdict is Verdict.UNKNOWN for v in active_verdicts):
-        verdict = Verdict.UNKNOWN
-    else:
-        verdict = Verdict.PASS
 
     rules = []
     for file_verdict in verdicts:
@@ -152,23 +160,14 @@ def build_report(
         "rule_profile": rule_profile,
         "delivery_mode": delivery_mode,
         "targets": [os.path.abspath(t) for t in targets],
-        "verdict": verdict.value.lower(),
+        "verdict": summary.verdict.value.lower(),
         "required": required,
-        "missing": missing,
+        "missing": summary.missing,
         "not_checked": not_checked,
-        "counts": {
-            "files": len(verdicts),
-            "checked": sum(1 for v in verdicts if v.kind != "other"),
-            "failures": failures,
-            "warnings": warnings,
-            "blocked": blocked,
-        },
-        "blocked": [
-            {"path": v.path, "id": check.ident, "detail": check.detail}
-            for v in active_verdicts
-            for check in v.checks
-            if not check.ok and check.severity == "blocked"
-        ],
+        "counts": summary.counts,
+        "blocked": summary.blocked,
+        "waived": summary.waived,
+        "waiver_issues": summary.waiver_issues,
         "rules": rules,
         "files": [
             {
@@ -183,7 +182,14 @@ def build_report(
     }
 
 
-def _print_report(report: dict, verdicts, quiet: bool) -> None:
+def _stdout(line: str = "") -> None:
+    """Write directly to sys.stdout so importing server.py cannot redirect CLI output."""
+    sys.stdout.write(f"{line}\n")
+
+
+def _print_report(
+    report: dict, verdicts, quiet: bool, *, show_suppressed: bool = False
+) -> None:
     if quiet:
         pass
     else:
@@ -191,18 +197,36 @@ def _print_report(report: dict, verdicts, quiet: bool) -> None:
         for file_verdict in verdicts:
             if file_verdict.kind == "other" and has_checked:
                 continue
-            print(f"{file_verdict.kind:<8} {os.path.basename(file_verdict.path)}  {file_verdict.bytes} B")
+            _stdout(f"{file_verdict.kind:<8} {os.path.basename(file_verdict.path)}  {file_verdict.bytes} B")
             for check in file_verdict.checks:
                 mark = "ok  "
                 if not check.ok:
                     mark = {"warning": "warn", "blocked": "BLOCK"}.get(check.severity, "FAIL")
-                print(f"  {mark} {check.ident:<22} {check.detail}")
+                _stdout(f"  {mark} {check.ident:<22} {check.detail}")
             for result in file_verdict.rules:
                 mark = "ok  " if result.ok else result.severity.value.upper()
-                print(f"  {mark} {result.code:<22} {result.detail}")
+                _stdout(f"  {mark} {result.code:<22} {result.detail}")
 
         if report["missing"]:
-            print(f"\nmissing: {', '.join(report['missing'])}")
+            _stdout(f"\nmissing: {', '.join(report['missing'])}")
+
+        if report.get("waiver_issues"):
+            _stdout("\nwaiver issues:")
+            for issue in report["waiver_issues"]:
+                mark = {"warning": "warn", "blocked": "BLOCK"}.get(
+                    issue.get("severity"), "FAIL"
+                )
+                label = issue.get("id") or issue.get("code") or "waiver"
+                _stdout(f"  {mark} {label:<22} {issue.get('detail', '')}")
+
+        if show_suppressed and report.get("waived"):
+            _stdout("\nwaived:")
+            for entry in report["waived"]:
+                owner = f" [{entry['owner']}]" if entry.get("owner") else ""
+                _stdout(
+                    f"  waived {entry.get('code', ''):<22} {entry.get('file', '')}  "
+                    f"reason={entry.get('reason', '')}{owner} (expires {entry.get('expires', '')})"
+                )
 
     # The profile line is always printed, including for `normal`: it is part of
     # the output dsh-sw-cad already emits, and dropping it would break anything
@@ -212,37 +236,145 @@ def _print_report(report: dict, verdicts, quiet: bool) -> None:
         profile_line += (
             "  (values must come from cad_deliver/standards.json; 审签 and 尺寸链 still need a human)"
         )
-    print(profile_line)
+    _stdout(profile_line)
     counts = report["counts"]
-    print(
+    waived_part = f", {counts['waived']} waived" if counts.get("waived", 0) else ""
+    _stdout(
         f"verdict: {report['verdict']}  ({counts['failures']} failure(s), "
-        f"{counts['warnings']} warning(s), {counts['blocked']} not checked)  -> {report['_out']}"
+        f"{counts['warnings']} warning(s), {counts['blocked']} not checked{waived_part})  -> {report['_out']}"
     )
     if report["verdict"] == "unknown":
         if counts["blocked"]:
-            if all(entry.get("id") == "file.kind" for entry in report.get("blocked", [])):
-                print(
+            if any(entry.get("id") == "waiver.config" for entry in report.get("blocked", [])):
+                _stdout(
+                    "unknown is not a pass: waiver configuration is invalid, "
+                    "so the delivery was not judged."
+                )
+            elif all(entry.get("id") == "file.kind" for entry in report.get("blocked", [])):
+                _stdout(
                     "unknown is not a pass: none of the files matched a supported CAD format, "
                     "so nothing was inspected."
                 )
             else:
-                print(
+                _stdout(
                     "unknown is not a pass: a reader this check needs was missing, so part of the "
                     "delivery was never examined. Install the dependency (or run deliver with the venv "
                     "interpreter) and judge again."
                 )
         else:
-            print(
+            _stdout(
                 "unknown is not a pass: one or more critical standard rules abstained because "
                 "their preconditions did not hold, so the delivery was not judged."
             )
 
 
+def _cmd_rules(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="cad-deliver rules",
+        description="List all registered standard rules and built-in checks.",
+    )
+    parser.add_argument("--json", action="store_true", help="output the catalog as JSON")
+    args = parser.parse_args(argv)
+
+    catalog = rules_catalog()
+    if args.json:
+        _stdout(json.dumps(catalog, indent=2, ensure_ascii=False))
+        return 0
+
+    _stdout(
+        f"{'RULE':<20} {'SEV':<8} {'SOURCE':<8} {'STANDARD':<18} {'PROFILES':<28} CODES"
+    )
+    for row in catalog["rules"]:
+        std = row["gb_ref"] or "-"
+        profiles = ",".join(row["profiles"]) or "-"
+        codes = ",".join(row["codes"])
+        _stdout(
+            f"{row['rule_id']:<20} {row['default_severity']:<8} {row['source']:<8} "
+            f"{std:<18} {profiles:<28} {codes}"
+        )
+        if row["summary"]:
+            _stdout(f"  {row['summary']}")
+
+    _stdout("")
+    _stdout(f"built-in checks ({len(catalog['checks'])}):")
+    for chk in catalog["checks"]:
+        _stdout(f"  {chk['id']:<26} {chk['fix']}")
+    return 0
+
+
+def _cmd_explain(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="cad-deliver explain",
+        description="Explain a rule_id, machine code (E_*/W_*), or built-in check ID.",
+    )
+    parser.add_argument("identifier", help="rule_id, machine code, or check ID to explain")
+    parser.add_argument("--json", action="store_true", help="output the explanation as JSON")
+    args = parser.parse_args(argv)
+
+    info = explain_identifier(args.identifier)
+    if info is None:
+        sys.stderr.write(f"unknown rule or code: {args.identifier!r}\n")
+        suggestions = suggest_identifiers(args.identifier)
+        if suggestions:
+            sys.stderr.write(f"did you mean: {', '.join(suggestions)}\n")
+        return 1
+
+    if args.json:
+        _stdout(json.dumps(info, indent=2, ensure_ascii=False))
+        return 0
+
+    kind = info["kind"]
+    _stdout(f"{info['id']} ({kind}, source={info.get('source', 'builtin')})")
+    if kind in ("rule", "code"):
+        _stdout(f"  rule:     {info['rule_id']}")
+        _stdout(f"  standard: {info.get('gb_ref') or '-'}")
+        _stdout(f"  severity: {info.get('default_severity', '-')}")
+        _stdout(f"  profiles: {', '.join(info.get('profiles') or []) or '-'}")
+        _stdout(f"  added:    {info.get('version_added', '-')}")
+        if info.get("summary"):
+            _stdout(f"  summary:  {info['summary']}")
+        if info.get("why"):
+            _stdout(f"  why:      {info['why']}")
+        if info.get("precondition"):
+            _stdout(f"  when:     {info['precondition']}")
+        if info.get("thresholds"):
+            _stdout(f"  limits:   {info['thresholds']}")
+        if info.get("evidence_fields"):
+            _stdout(f"  evidence: {', '.join(info['evidence_fields'])}")
+        if info.get("fix"):
+            _stdout(f"  fix:      {info['fix']}")
+        if info.get("example_good"):
+            _stdout(f"  good:     {info['example_good']}")
+        if info.get("example_bad"):
+            _stdout(f"  bad:      {info['example_bad']}")
+        if kind == "rule" and info.get("codes"):
+            _stdout("  codes:")
+            for code in info["codes"]:
+                cdoc = (info.get("code_docs") or {}).get(code, {})
+                _stdout(f"    {code:<24} {cdoc.get('summary', '')}")
+    else:
+        if info.get("summary"):
+            _stdout(f"  summary:  {info['summary']}")
+        if info.get("fix"):
+            _stdout(f"  fix:      {info['fix']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    if raw_argv and raw_argv[0] == "rules":
+        return _cmd_rules(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "explain":
+        return _cmd_explain(raw_argv[1:])
+
     parser = argparse.ArgumentParser(
         description="Check a CAD delivery and write the evidence.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
+            "subcommands:\n"
+            "  cad-deliver rules [--json]                 list rules and built-in checks\n"
+            "  cad-deliver explain <CODE|rule_id> [--json] explain one rule, code, or check\n"
+            "\n"
             "profiles:\n"
             "  LEGACY_COMPAT  default; file checks only, no standard rules\n"
             "  GB_T_TIER1     adds GB/T 14689 sheet, layer taxonomy and title block\n"
@@ -265,11 +397,48 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="comma-separated kinds that must be present, e.g. drawing,pdf or step",
     )
-    parser.add_argument("--json", action="store_true", help="print the report to stdout as well")
-    parser.add_argument("--quiet", action="store_true", help="only the verdict line")
-    args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+    parser.add_argument(
+        "--format",
+        choices=FORMAT_CHOICES,
+        default=None,
+        help="stdout output format: tty (default), json, sarif, junit, or github (delivery.json is still written to --out)",
+    )
+    parser.add_argument(
+        "--waivers",
+        default=None,
+        help="path to a TOML waivers file (auto-discovers .cad-deliver-waivers.toml when omitted)",
+    )
+    parser.add_argument(
+        "--strict-waivers",
+        action="store_true",
+        help="treat stale waivers (W_WAIVER_STALE) as errors",
+    )
+    parser.add_argument(
+        "--show-suppressed",
+        action="store_true",
+        help="also print waived findings in tty output",
+    )
+    parser.add_argument("--json", action="store_true", help="alias for --format json")
+    parser.add_argument("--quiet", action="store_true", help="only the verdict line (tty format only)")
+    args = parser.parse_args(raw_argv)
+
+    if args.format is None:
+        output_format = "json" if args.json else "tty"
+    elif args.json and args.format != "json":
+        parser.error(f"--json cannot be combined with --format {args.format}")
+    else:
+        output_format = args.format
 
     rule_profile, delivery_mode = resolve_profile(args.profile)
+
+    waiver_path = Path(args.waivers) if args.waivers else discover_waivers(args.targets)
+    waivers: list[Waiver] | None = None
+    waiver_error: str | None = None
+    if waiver_path is not None:
+        try:
+            waivers = load_waivers(waiver_path)
+        except WaiverConfigError as exc:
+            waiver_error = str(exc)
 
     files = collect(args.targets)
     verdicts = [
@@ -284,18 +453,30 @@ def main(argv: list[str] | None = None) -> int:
         delivery_mode=delivery_mode,
         targets=args.targets,
         required=required,
+        waivers=waivers,
+        waiver_error=waiver_error,
+        strict_waivers=args.strict_waivers,
     )
 
     out = args.out if os.path.isabs(args.out) else os.path.abspath(args.out)
     report["_out"] = out
+    payload = {k: v for k, v in report.items() if k != "_out"}
     with open(out, "w", encoding="utf-8", newline="\n") as handle:
-        payload = {k: v for k, v in report.items() if k != "_out"}
         json.dump(payload, handle, indent=2, ensure_ascii=False)
         handle.write("\n")
 
-    _print_report(report, verdicts, args.quiet)
-    if args.json:
-        print(json.dumps({k: v for k, v in report.items() if k != "_out"}, indent=2, ensure_ascii=False))
+    if output_format == "tty":
+        _print_report(report, verdicts, args.quiet, show_suppressed=args.show_suppressed)
+    elif output_format == "json":
+        _stdout(json.dumps(payload, indent=2, ensure_ascii=False))
+    elif output_format == "sarif":
+        _stdout(json.dumps(to_sarif(payload), indent=2, ensure_ascii=False))
+    elif output_format == "junit":
+        _stdout(to_junit(payload))
+    elif output_format == "github":
+        annotations = to_github(payload)
+        if annotations:
+            _stdout(annotations)
 
     return EXIT_CODES[Verdict(report["verdict"].upper())]
 

@@ -335,6 +335,16 @@ def test_every_emitted_code_is_declared():
             assert result.code == "NOT_APPLICABLE"
 
 
+def test_all_codes_covered_by_registered_rules():
+    """Every Code enum value must be declared by at least one registered rule."""
+    from cad_deliver.rules import ALL_CODES, all_rules
+
+    declared = {code for cls in all_rules().values() for code in cls.codes}
+    assert declared == ALL_CODES, (
+        f"missing: {sorted(ALL_CODES - declared)}; extra: {sorted(declared - ALL_CODES)}"
+    )
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

@@ -34,6 +34,41 @@ class SheetSizeRule(BaseStandardRule):
     gb_ref = "GB/T 14689-2008"
     layer = "standard"
     default_severity = Severity.ERROR
+    codes = (
+        Code.SHEET_SIZE.value,
+        Code.SHEET_SIZE_UNKNOWN.value,
+        Code.SHEET_NOT_ISO_A.value,
+    )
+    summary = "Paper-space layout size must match an ISO 216 / GB/T 14689 sheet (A4–A0)."
+    why = (
+        "A drawing with a non-standard paper size cannot be plotted reliably on "
+        "standard shop sheets without unexpected cropping or scaling."
+    )
+    precondition_summary = (
+        "Requires paper-space content (entities or block references) on at least "
+        "one non-Model layout; Model-layout plot sizes are ignored when absent."
+    )
+    thresholds = "ISO 216 / GB/T 14689 A4–A0 (portrait or landscape), ±2 mm tolerance"
+    evidence_fields = ("paper (measured)", "one of / sheet (expected)", "layout (name)", "layouts (count)")
+    fix_hint = "Set the layout paper size to A4/A3/A2/A1/A0 (±2 mm), or fix the plot scale."
+    code_docs = {
+        Code.SHEET_SIZE.value: {
+            "summary": "Occupied layout paper size is not an ISO 216 / GB/T 14689 A4–A0 sheet.",
+            "fix": "Set the layout paper to A4/A3/A2/A1/A0 (±2 mm), or fix the plot scale.",
+            "example_bad": "benchmarks/fixtures/mutated/mut_09_sheet_size.dxf",
+        },
+        Code.SHEET_SIZE_UNKNOWN.value: {
+            "summary": "No layout declares a positive paper width and height.",
+            "fix": "Set the plot paper size on the layout (A4–A0 per GB/T 14689).",
+        },
+        Code.SHEET_NOT_ISO_A.value: {
+            "summary": "Sheet matches a standard size class outside the ISO A-series.",
+            "fix": "Switch the layout paper to an ISO 216 A-series sheet (A4–A0).",
+        },
+    }
+    example_bad = "benchmarks/fixtures/mutated/mut_09_sheet_size.dxf"
+    example_good = "benchmarks/fixtures/real/PART-001.DXF"
+    version_added = "0.2.0"
 
     def precondition(self, drawing: ParsedDrawing) -> str | None:
         """A sheet size only exists on a sheet.

@@ -35,6 +35,39 @@ class DimTextRule(BaseStandardRule):
     gb_ref = "GB/T 4458.4-2003"
     layer = "standard"
     default_severity = Severity.ERROR
+    codes = (Code.DIM_TEXT_MISMATCH.value,)
+    summary = "Overridden model-space dimension text must agree with measured geometry."
+    why = (
+        "A dimension displaying a number that disagrees with the underlying geometry "
+        "looks authoritative and causes manufacturing errors worse than a missing dimension."
+    )
+    precondition_summary = (
+        "Compares overridden linear model-space DIMENSION entities with `dimlfac == 1`; "
+        "uniformly scaled views (or a single standard scale ratio) abstain as NOT_APPLICABLE."
+    )
+    thresholds = (
+        "tolerance = max(0.01 mm, 0.2% * measured); uniform scale ratio "
+        "(spread < 1%) or single standard drawing scale abstains."
+    )
+    evidence_fields = (
+        "mismatched / compared / skipped (dimlfac) / dimensions (count)",
+        "worst deviation / scale ratio (measured)",
+        "handles (location)",
+    )
+    fix_hint = (
+        "Restore the dimension text to `<>` (measured value) or correct the geometry "
+        "it annotates so text and measurement agree."
+    )
+    code_docs = {
+        Code.DIM_TEXT_MISMATCH.value: {
+            "summary": "Overridden dimension text disagrees with the measured geometry beyond tolerance.",
+            "fix": "Correct the dimension text to the measured value (or restore `<>`), or fix the geometry.",
+            "example_bad": "benchmarks/fixtures/real_sw/part-013.dxf",
+        },
+    }
+    example_bad = "benchmarks/fixtures/real_sw/part-013.dxf"
+    example_good = "benchmarks/fixtures/real/PART-001.DXF"
+    version_added = "0.2.0"
 
     def check(self, drawing: ParsedDrawing, ctx: RuleContext) -> list[RuleResult]:
         code = Code.DIM_TEXT_MISMATCH.value

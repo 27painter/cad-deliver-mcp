@@ -19,9 +19,12 @@ profile enabled it — that is the comparison a reader switching profiles wants.
 
 from __future__ import annotations
 
+import difflib
+
+from ..core import FIX_HINTS
 from ..models import ParsedDrawing, Severity
 from .base import BaseStandardRule, Evidence, RuleContext, RuleResult, all_rules, get_rule
-from .codes import Code
+from .codes import ALL_CODES, Code
 
 PROFILES: dict[str, list[str]] = {
     # No GB rules: byte-compatible with dsh-sw-cad 2.2.0.
@@ -154,10 +157,27 @@ def run_profile(
     return results
 
 
+def _severities_for_codes(codes: tuple[str, ...]) -> dict[str, dict[str, str]]:
+    out: dict[str, dict[str, str]] = {}
+    for code in codes:
+        per_profile: dict[str, str] = {}
+        for profile_name, table in SEVERITY_PROFILES.items():
+            if code in table:
+                per_profile[profile_name] = table[code].value
+        if per_profile:
+            out[code] = per_profile
+    return out
+
+
 def registry_snapshot() -> list[dict]:
-    """What the rules declare about themselves, for docs and the paper table."""
+    """What the rules declare about themselves, for docs, CLI, and the paper table."""
     rows = []
     for rule_id, cls in sorted(all_rules().items()):
+        codes = tuple(cls.codes)
+        code_docs = {
+            code: dict(cls.code_docs.get(code, {}))
+            for code in codes
+        }
         rows.append(
             {
                 "rule_id": rule_id,
@@ -165,6 +185,208 @@ def registry_snapshot() -> list[dict]:
                 "layer": cls.layer,
                 "default_severity": cls.default_severity.value,
                 "profiles": [p for p, ids in PROFILES.items() if rule_id in ids],
+                "codes": list(codes),
+                "summary": cls.summary,
+                "why": cls.why,
+                "precondition": cls.precondition_summary,
+                "thresholds": cls.thresholds,
+                "evidence_fields": list(cls.evidence_fields),
+                "fix": cls.fix_hint,
+                "code_docs": code_docs,
+                "severities": _severities_for_codes(codes),
+                "example_bad": cls.example_bad,
+                "example_good": cls.example_good,
+                "version_added": cls.version_added,
+                "source": cls.source,
             }
         )
     return rows
+
+
+def rules_catalog() -> dict:
+    """Full machine-readable catalog of standard rules and built-in checks."""
+    return {
+        "rules": registry_snapshot(),
+        "checks": [
+            {"id": check_id, "fix": hint, "source": "builtin"}
+            for check_id, hint in sorted(FIX_HINTS.items())
+        ],
+    }
+
+
+def explain_identifier(ident: str) -> dict | None:
+    """Explain a rule_id, machine code (`E_*` / `W_*`), or built-in check ID."""
+    target = ident.strip()
+    if not target:
+        return None
+    target_lower = target.lower()
+
+    rows = registry_snapshot()
+
+    # 1. Match rule_id (exact, then case-insensitive)
+    for row in rows:
+        if row["rule_id"] == target or row["rule_id"].lower() == target_lower:
+            return {"kind": "rule", "id": row["rule_id"], **row}
+
+    # 2. Match machine code (exact, then case-insensitive)
+    for row in rows:
+        for code in row["codes"]:
+            if code == target or code.lower() == target_lower:
+                cdoc = row["code_docs"].get(code, {})
+                return {
+                    "kind": "code",
+                    "id": code,
+                    "code": code,
+                    "rule_id": row["rule_id"],
+                    "gb_ref": row["gb_ref"],
+                    "layer": row["layer"],
+                    "default_severity": row["default_severity"],
+                    "profiles": list(row["profiles"]),
+                    "severities": dict(row["severities"].get(code, {})),
+                    "summary": cdoc.get("summary") or row["summary"],
+                    "why": row["why"],
+                    "precondition": row["precondition"],
+                    "thresholds": row["thresholds"],
+                    "evidence_fields": list(row["evidence_fields"]),
+                    "fix": cdoc.get("fix") or row["fix"],
+                    "example_bad": cdoc.get("example_bad") or row["example_bad"],
+                    "example_good": cdoc.get("example_good") or row["example_good"],
+                    "version_added": row["version_added"],
+                    "source": row["source"],
+                }
+
+    # 3. Match built-in check ID in FIX_HINTS (exact, then case-insensitive)
+    for check_id, hint in sorted(FIX_HINTS.items()):
+        if check_id == target or check_id.lower() == target_lower:
+            return {
+                "kind": "check",
+                "id": check_id,
+                "summary": f"Built-in file/geometry check `{check_id}`.",
+                "fix": hint,
+                "source": "builtin",
+            }
+
+    return None
+
+
+def suggest_identifiers(ident: str, limit: int = 5) -> list[str]:
+    """Return close rule IDs, machine codes, or check IDs for a mistyped query."""
+    query = ident.strip()
+    if not query:
+        return []
+    candidates = sorted(set(all_rules()) | ALL_CODES | set(FIX_HINTS))
+    by_lower = {c.lower(): c for c in candidates}
+    q_lower = query.lower()
+
+    matches: list[str] = []
+    close = difflib.get_close_matches(q_lower, list(by_lower), n=limit, cutoff=0.45)
+    for key in close:
+        item = by_lower[key]
+        if item not in matches:
+            matches.append(item)
+    for item in candidates:
+        if q_lower in item.lower() and item not in matches:
+            matches.append(item)
+            if len(matches) >= limit:
+                break
+    return matches[:limit]
+
+
+def render_rules_markdown() -> str:
+    """Deterministically render `docs/rules.md` from the rule registry."""
+    catalog = rules_catalog()
+    rules = catalog["rules"]
+    checks = catalog["checks"]
+
+    lines: list[str] = [
+        "<!-- Auto-generated by scripts/gen_rules_doc.py from cad_deliver.rules.registry. Do not edit by hand. -->",
+        "",
+        "# Rules & Checks Reference",
+        "",
+        "This document is generated directly from the `cad-deliver-mcp` rule registry.",
+        "Run `cad-deliver rules [--json]` or `cad-deliver explain <CODE|rule_id> [--json]`",
+        "from the CLI, or read the `deliver://rules` MCP resource for the same data.",
+        "",
+        "## Overview",
+        "",
+        "| Rule ID | Standard | Layer | Default Severity | Profiles | Codes | Source |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+    ]
+    for row in rules:
+        std = row["gb_ref"] or "—"
+        profiles = ", ".join(f"`{p}`" for p in row["profiles"]) or "—"
+        codes = ", ".join(f"`{c}`" for c in row["codes"])
+        lines.append(
+            f"| `{row['rule_id']}` | {std} | `{row['layer']}` | `{row['default_severity']}` | {profiles} | {codes} | `{row['source']}` |"
+        )
+
+    lines.extend(["", "## Rule Details", ""])
+    for row in rules:
+        lines.append(f"### `{row['rule_id']}`")
+        lines.append("")
+        lines.append(f"- **Standard:** {row['gb_ref'] or 'None (geometry rule)'}")
+        lines.append(f"- **Layer:** `{row['layer']}` | **Default Severity:** `{row['default_severity']}` | **Source:** `{row['source']}` | **Version Added:** `{row['version_added']}`")
+        lines.append(f"- **Profiles:** {', '.join(f'`{p}`' for p in row['profiles']) or 'None'}")
+        lines.append(f"- **Summary:** {row['summary']}")
+        if row["why"]:
+            lines.append(f"- **Why:** {row['why']}")
+        if row["precondition"]:
+            lines.append(f"- **Precondition:** {row['precondition']}")
+        if row["thresholds"]:
+            lines.append(f"- **Thresholds:** {row['thresholds']}")
+        if row["evidence_fields"]:
+            lines.append("- **Evidence Fields:** " + ", ".join(f"`{f}`" for f in row["evidence_fields"]))
+        if row["example_good"] or row["example_bad"]:
+            ex_parts = []
+            if row["example_good"]:
+                ex_parts.append(f"good: `{row['example_good']}`")
+            if row["example_bad"]:
+                ex_parts.append(f"bad: `{row['example_bad']}`")
+            lines.append("- **Examples:** " + "; ".join(ex_parts))
+        lines.extend(
+            [
+                "",
+                "| Code | Summary | Fix | Profile Severities |",
+                "| :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for code in row["codes"]:
+            cdoc = row["code_docs"].get(code, {})
+            summary = cdoc.get("summary") or row["summary"]
+            fix = cdoc.get("fix") or row["fix"]
+            sevs = row["severities"].get(code, {})
+            sev_str = ", ".join(f"`{p}={s}`" for p, s in sorted(sevs.items())) or "—"
+            lines.append(f"| `{code}` | {summary} | {fix} | {sev_str} |")
+        lines.append("")
+
+    lines.extend(
+        [
+            "## Machine Code Index",
+            "",
+            "| Code | Rule ID | Summary |",
+            "| :--- | :--- | :--- |",
+        ]
+    )
+    code_to_rule: dict[str, tuple[str, str]] = {}
+    for row in rules:
+        for code in row["codes"]:
+            cdoc = row["code_docs"].get(code, {})
+            code_to_rule[code] = (row["rule_id"], cdoc.get("summary") or row["summary"])
+    for code in sorted(ALL_CODES):
+        rule_id, summary = code_to_rule.get(code, ("—", ""))
+        lines.append(f"| `{code}` | `{rule_id}` | {summary} |")
+
+    lines.extend(
+        [
+            "",
+            "## Built-in File & Geometry Checks (`FIX_HINTS`)",
+            "",
+            "| Check ID | Fix Hint | Source |",
+            "| :--- | :--- | :--- |",
+        ]
+    )
+    for chk in checks:
+        lines.append(f"| `{chk['id']}` | {chk['fix']} | `{chk['source']}` |")
+
+    lines.append("")
+    return "\n".join(lines)

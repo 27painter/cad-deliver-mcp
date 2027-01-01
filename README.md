@@ -101,13 +101,15 @@ src/cad_deliver/
 ├── standards.py       # Half-delivery profile: values validated against standards.json
 ├── pipeline.py        # Verification kernel: one path in, one verdict out
 ├── state_machine.py   # STAGED / VERIFIED / COMMITTED + persistent audit store
-├── server.py          # MCP stdio surface: 5 tools + 1 audit resource
+├── server.py          # MCP stdio surface: 5 tools + 2 read-only resources (audit, rules)
 ├── rules/             # Pluggable drafting standard rules
 │   ├── base.py        #   BaseStandardRule(ABC) + registry
 │   ├── codes.py       #   Stable machine codes (E_… / W_…)
 │   ├── taxonomy.py    #   Compatibility re-export of cad_deliver.taxonomy
 │   ├── registry.py    #   PROFILES + SEVERITY_PROFILES + runner
 │   └── gb/            #   GB/T 14689 sheet, GB/T 4457.2 layers and closure, GB/T 10609.1 title block
+├── waivers.py         # TOML waiver model, validation, auto-discovery, and matcher
+├── report_formats.py  # SARIF 2.1.0, GitHub annotations, and JUnit XML renderers
 └── cli.py             # Backward-compatible CLI invoked by dsh-sw-cad
 ```
 
@@ -336,7 +338,7 @@ python scripts/render_dxf_png.py          # 65 PNGs into benchmarks/renders/
 python scripts/eval_autocad_dws.py        # .dws reach, baseline_dws.csv
 python benchmarks/eval_vlm.py             # needs VLM_BASE/VLM_KEY/VLM_MODEL
 python benchmarks/score_vlm.py            # reason-matching against the injected defect
-python -m pytest tests/ -q                # 96 tests
+python -m pytest tests/ -q                # 119 tests (96 = v1.1.1 archival snapshot)
 ```
 
 No exported DXF is post-processed by this project. What lands in `fixtures/` is what
@@ -347,10 +349,29 @@ the CAD application wrote.
 
 ```bash
 cad-deliver <dir|file>... [--profile LEGACY_COMPAT|GB_T_TIER1|GEOMETRY_ONLY] \
-                           [--require drawing,pdf] [--out delivery.json] [--json] [--quiet]
+                           [--require drawing,pdf] [--out delivery.json] \
+                           [--waivers file.toml] [--strict-waivers] [--show-suppressed] \
+                           [--format tty|json|sarif|junit|github] [--json] [--quiet]
 ```
 
+* **Waivers:** `.cad-deliver-waivers.toml` in the target directory is auto-discovered (or pass `--waivers <file>`). Waivers suppress judged `ERROR` failures only — `BLOCKED` checks and critical abstentions (`UNKNOWN`) can never be waived into `PASS`. See [docs/waivers.md](docs/waivers.md) for the schema, expiration, and stale-waiver rules.
+* **Rule catalog & explanation:** Run `cad-deliver rules [--json]` to list all registered rules and built-in checks, or `cad-deliver explain <CODE|rule_id> [--json]` to inspect a standard reference, precondition, thresholds, evidence fields, fix, and fixture examples (also exposed via the `deliver://rules` MCP resource and auto-generated in [docs/rules.md](docs/rules.md)).
+
 * **Default Profile Difference:** The CLI defaults to `LEGACY_COMPAT` so existing `dsh-sw-cad` workflows retain exact backward compatibility, whereas the MCP server defaults to `GB_T_TIER1` so agents are gated strictly out of the box. `normal` and `half` are still accepted as legacy spellings of `LEGACY_COMPAT`.
+
+### Output Formats (`--format`)
+
+`delivery.json` is **always** written to `--out` with its unchanged contract. `--format` controls **stdout rendering only**, and `--json` is kept as an alias for `--format json`. `--quiet` only suppresses verbose lines in `tty` mode and never hides machine-readable output.
+
+| Format | Target | Notes |
+| :--- | :--- | :--- |
+| **`tty`** *(default)* | Humans / terminal | Same line-by-line summary and verdict footer as before |
+| **`json`** | Scripts / `--json` alias | Prints the exact `delivery.json` payload to stdout |
+| **`sarif`** | IDEs / GitHub code scanning | SARIF 2.1.0 validated against OASIS schema; relative artifact URIs plus `logicalLocations` for `handle` / `location` evidence |
+| **`github`** | GitHub Actions PR annotations | `::error` / `::warning` with relative `file=` and `title=`; omits `line=` because CAD files have no source line numbers |
+| **`junit`** | CI test dashboards | One `<testcase>` per active file (`FAIL` → `<failure>`, `UNKNOWN` → `<error>`, warnings → `<system-out>`, `skipped="0"`) |
+
+**Why `BLOCKED` / `UNKNOWN` maps to `error` (never `note` or `skipped`):** SARIF offers only `error`, `warning`, and `note`, and CI dashboards commonly treat JUnit `<skipped>` as passing. A check that could not run or a critical rule that abstained has not passed — so `report_formats.py` emits `level: "error"` with `properties: {verdict: "UNKNOWN", blocked: true}` in SARIF, `::error` prefixed with `UNKNOWN:` in GitHub annotations, and `<error type="UNKNOWN">` in JUnit.
 
 | Exit Code | Meaning |
 | :---: | :--- |
@@ -401,6 +422,9 @@ Individual test suites:
 * `tests/test_server.py` — End-to-end `stage → verify → commit`, SHA-256 tamper rejection, and collision refusal
 * `tests/test_verdict_aggregation.py` — Abstention propagation (`UNKNOWN`), unsupported files, and duplicate-filename refusal across CLI and MCP
 * `tests/test_cr_batches.py` — Corrupt PDF blocking, multi-path staging, TTL cleanup, GBK/UTF-8 mojibake warning, deduplicated `dim_text`, single-pass STEP, multi-page PDF, and target allowlist
+* `tests/test_rules_doc.py` — `docs/rules.md` registry sync check, `rules` / `explain` CLI stability, unknown-ID suggestions, example fixture checks, and `deliver://rules` parity
+* `tests/test_waivers.py` — Waiver hit/expiry/stale/unknown-code/empty-reason/tamper tests with CLI and MCP parity
+* `tests/test_report_formats.py` — SARIF 2.1.0 schema validation, GitHub annotation and JUnit XML parity across `real` / `real_sw`, `UNKNOWN` / `BLOCKED` semantics, and `--format` / `--json` / `--quiet` behavior
 * `tests/test_legacy_compat.py` — Exit codes `0 / 1 / 2` and `LEGACY_COMPAT` gating parity
 * `tests/test_packaging.py` — Version consistency and classifiers that PyPI would reject at upload time
 
@@ -418,16 +442,22 @@ The source code (`4,993` core LOC via `wc -l`), `96`-test suite (`2,814` test LO
 
 ## Versions
 
-### 1.1.1
+### 1.4.1
 
-Adds three read-only revision evaluation scripts and result tables under `benchmarks/`
-(`ablate_binary_gate.py` → `binary_gate_ablation.csv`, `sweep_thresholds.py` →
-`threshold_sensitivity.csv`, and `eval_iso_profile.py` → `iso216_profile.csv`) without altering
-existing fixtures or frozen CSVs, synchronizes manuscript sources (`paper/main.tex`,
-`paper/references.bib`), and permanently archives the release on Zenodo (`10.5281/zenodo.24939174`).
+Adds rule documentation metadata on `BaseStandardRule`, CLI subcommands `cad-deliver rules [--json]`
+and `cad-deliver explain <CODE|rule_id> [--json]`, the read-only `deliver://rules` MCP resource,
+and auto-generated [docs/rules.md](docs/rules.md) (`scripts/gen_rules_doc.py --check`), guarded by
+`tests/test_rules_doc.py` so every `Code` and rule stays documented and explainable.
 
 <details>
 <summary>Earlier releases</summary>
+
+- **1.4.0** — Unified CLI and MCP verdict aggregation into `pipeline.summarize()` and added auditable TOML waivers (`cad_deliver/waivers.py`, [docs/waivers.md](docs/waivers.md)) with mandatory `reason`, `expires`, stale detection, auto-discovery, `--show-suppressed`, and MCP two-phase SHA-256 pinning; `BLOCKED`/`UNKNOWN` findings can never be waived into `PASS`.
+
+- **1.3.0** — Added multi-format stdout output via `--format tty|json|sarif|junit|github` (`cad_deliver/report_formats.py`), keeping `delivery.json` unchanged at `--out` and `--json` as an alias; mapped `BLOCKED`/`UNKNOWN` to `error` in SARIF 2.1.0 / GitHub annotations and `<error type="UNKNOWN">` in JUnit XML (never `note`/`skipped`); moved `FIX_HINTS` and `CRITICAL_RULES` to `core.py`.
+
+- **1.2.0** — Switched `half`-mode value checks from full-text regex to field extraction (`材料` / `MATERIAL`), added optional-declaration checks (`heat_treatment`, `surface_treatment`, `general_tolerance`) and single-tolerance fit checks (`φ40H7`), and populated `not_checked` for both `normal` and `half` modes.
+- **1.1.1** — Added three read-only revision evaluation scripts and result tables under `benchmarks/` (`ablate_binary_gate.py` → `binary_gate_ablation.csv`, `sweep_thresholds.py` → `threshold_sensitivity.csv`, and `eval_iso_profile.py` → `iso216_profile.csv`), synchronized manuscript sources (`paper/main.tex`, `paper/references.bib`), and permanently archived the release on Zenodo (`10.5281/zenodo.24939174`).
 
 - **1.1.0** — Added `deliver_list` / `deliver_abort` MCP tools, `CAD_DELIVER_ALLOWED_TARGETS` commit allowlist, GBK/UTF-8 mojibake warning (`dxf.encoding`), CI real-fixture gate, and `benchmarks/results/1.1.0/` snapshot; deduplicated `models.analyse_dim_texts`, replaced global `standards.PROFILE` with explicit `delivery_mode`, switched STEP to single-pass and PDF to multi-page inspection, treated unreadable PDFs as `UNKNOWN` (`exit 2`), added staging TTL/payload cleanup, and folded Unicode dashes in layer normalization.
 - **1.0.2** — Fixed rule-abstention (`UNKNOWN`) propagation across both CLI and MCP (`CRITICAL_RULES` abstentions never degrade to `PASS`), blocked unsupported file types as `UNKNOWN` (`file.kind`), refused duplicate basenames across subdirectories (`E_DUPLICATE_NAME`), and added `tests/test_verdict_aggregation.py`.

@@ -46,6 +46,45 @@ class TitleBlockRule(BaseStandardRule):
     gb_ref = "GB/T 10609.1-2008"
     layer = "standard"
     default_severity = Severity.ERROR
+    codes = (
+        Code.TITLE_BLOCK.value,
+        Code.TITLE_BLOCK_BLANK.value,
+        Code.TITLE_BLOCK_NO_ATTR.value,
+    )
+    summary = "Sheet must contain an attributed title block with 图名, 图号, and 比例 filled."
+    why = (
+        "An untitled drawing or empty title-block template cannot be traced to a "
+        "part number, name, or scale on the shop floor."
+    )
+    precondition_summary = (
+        "Requires paper-space content (entities or block references) on at least "
+        "one non-Model layout; abstains when the exporter dropped the sheet format."
+    )
+    thresholds = "Mandatory title-block attributes 图名, 图号, and 比例 (with EN/ZH aliases) must exist and be non-blank."
+    evidence_fields = (
+        "block / blocks / filled / blank / absent (name)",
+        "block references / frame layers / attributes (count)",
+    )
+    fix_hint = "Insert an attributed GB title block on paper space and fill 图名/图号/比例."
+    code_docs = {
+        Code.TITLE_BLOCK.value: {
+            "summary": "No title-block INSERT reference found on any layout.",
+            "fix": "Insert the GB title block on paper space, not just the frame lines.",
+            "example_bad": "benchmarks/fixtures/mutated/mut_13_titleblock_gone.dxf",
+        },
+        Code.TITLE_BLOCK_BLANK.value: {
+            "summary": "Title block exists but mandatory attribute(s) (图名/图号/比例) are empty or absent.",
+            "fix": "Fill 图名/图号/比例 in the title block attributes.",
+            "example_bad": "benchmarks/fixtures/mutated/mut_15_titleblock_blank.dxf",
+        },
+        Code.TITLE_BLOCK_NO_ATTR.value: {
+            "summary": "Title-block reference carries no ATTRIB entries to verify.",
+            "fix": "Use an attributed title block (ATTDEF) so its fields can be verified.",
+        },
+    }
+    example_bad = "benchmarks/fixtures/mutated/mut_13_titleblock_gone.dxf"
+    example_good = "benchmarks/fixtures/real/PART-001.DXF"
+    version_added = "0.2.0"
 
     def precondition(self, drawing: ParsedDrawing) -> str | None:
         """An export that wrote no sheet format cannot be judged for a title block.

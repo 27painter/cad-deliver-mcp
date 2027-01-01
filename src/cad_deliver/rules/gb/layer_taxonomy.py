@@ -43,6 +43,65 @@ class LayerTaxonomyRule(BaseStandardRule):
     gb_ref = "GB/T 4457.2-2003"
     layer = "standard"
     default_severity = Severity.WARNING
+    codes = (
+        Code.LAYER_UNCLASSIFIED.value,
+        Code.LAYER_AMBIGUOUS.value,
+        Code.DIM_ON_WRONG_LAYER.value,
+        Code.CONTOUR_ON_ZERO.value,
+        Code.CENTER_LINETYPE.value,
+        Code.NO_CONTOUR_LAYER.value,
+    )
+    summary = "Layers must map cleanly to drafting roles and hold matching entity types."
+    why = (
+        "Separating outlines, dimensions, centerlines, hidden lines, text, and "
+        "frames by semantic layer lets shops filter and plot lineweights accurately; "
+        "layer names cannot be inferred from rendered pixels alone."
+    )
+    precondition_summary = (
+        "Abstains when every entity sits solely on layer '0' or 'Defpoints' "
+        "(colour/linetype-based exports such as SolidWorks SaveAs->DXF)."
+    )
+    thresholds = "Occupied non-structural layers; outline-on-layer-0 blocks when share >= 50% of outline entities."
+    evidence_fields = (
+        "unclassified / misplaced / on layer 0 / outline entities / roles seen (count)",
+        "layers / ambiguous / outline (name)",
+        "share (measured)",
+    )
+    fix_hint = (
+        "Use semantic drafting layers (轮廓线/中心线/虚线/标注/文字/图框), move "
+        "dimensions to 标注/DIM, and keep visible outlines off layer 0."
+    )
+    code_docs = {
+        Code.LAYER_UNCLASSIFIED.value: {
+            "summary": "Occupied non-structural layer name matches no drafting role.",
+            "fix": "Rename these layers to carry their role (轮廓线/中心线/虚线/标注/文字/图框).",
+        },
+        Code.LAYER_AMBIGUOUS.value: {
+            "summary": "Layer name matches more than one drafting role.",
+            "fix": "Rename the layer so it expresses exactly one drafting role.",
+        },
+        Code.DIM_ON_WRONG_LAYER.value: {
+            "summary": "One or more DIMENSION entities sit on layer 0 or a non-dimension layer.",
+            "fix": "Move these DIMENSION entities to the 标注/DIM layer.",
+            "example_bad": "benchmarks/fixtures/mutated/mut_17_dim_wrong_layer.dxf",
+        },
+        Code.CONTOUR_ON_ZERO.value: {
+            "summary": "At least 50% of visible outline entities sit on layer 0.",
+            "fix": "Move the visible outline entities to the 轮廓线/粗实线 layer.",
+            "example_bad": "benchmarks/fixtures/mutated/mut_19_contour_on_zero.dxf",
+        },
+        Code.CENTER_LINETYPE.value: {
+            "summary": "Centerline or hidden layer carries a mismatched linetype.",
+            "fix": "Set the layer linetype to CENTER/DASHDOT (centre) or HIDDEN/DASHED (hidden).",
+        },
+        Code.NO_CONTOUR_LAYER.value: {
+            "summary": "No occupied layer is classified as the visible outline role.",
+            "fix": "Put the visible outline on a 粗实线/轮廓线 layer.",
+        },
+    }
+    example_bad = "benchmarks/fixtures/mutated/mut_17_dim_wrong_layer.dxf"
+    example_good = "benchmarks/fixtures/real/PART-001.DXF"
+    version_added = "0.2.0"
 
     def precondition(self, drawing: ParsedDrawing) -> str | None:
         """Nothing to classify when the source system does not use layers.
