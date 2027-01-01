@@ -94,6 +94,10 @@ class StagingRecord:
     waivers_sha256: str | None = None
     waived: list[dict] = field(default_factory=list)
     waiver_issues: list[dict] = field(default_factory=list)
+    spec_path: str | None = None
+    spec_sha256: str | None = None
+    spec_inline: str | None = None
+    spec_issues: list[dict] = field(default_factory=list)
 
     # -------------------------------------------------------------- helpers
 
@@ -149,6 +153,9 @@ class StagingStore:
         profile: str,
         logical_names: Iterable[str] | None = None,
         waivers_path: str | os.PathLike | None = None,
+        spec_path: str | os.PathLike | None = None,
+        spec_inline: str | None = None,
+        spec_sha256: str | None = None,
     ) -> StagingRecord:
         """Copy the sources into a new staging folder and hash them.
 
@@ -164,6 +171,15 @@ class StagingStore:
                 raise FileNotFoundError(f"waivers file not found: {wp}")
             resolved_waivers_path = str(wp.resolve())
             waivers_sha = digest(wp)
+
+        resolved_spec_path: str | None = None
+        resolved_spec_sha: str | None = spec_sha256
+        if spec_path is not None:
+            sp = Path(spec_path)
+            if not sp.is_file():
+                raise FileNotFoundError(f"spec file not found: {sp}")
+            resolved_spec_path = str(sp.resolve())
+            resolved_spec_sha = digest(sp)
 
         source_list = [Path(source) for source in sources]
         names = list(logical_names) if logical_names is not None else None
@@ -215,6 +231,9 @@ class StagingStore:
             files=staged,
             waivers_path=resolved_waivers_path,
             waivers_sha256=waivers_sha,
+            spec_path=resolved_spec_path,
+            spec_sha256=resolved_spec_sha,
+            spec_inline=spec_inline,
         )
         record.touch(f"staged {len(staged)} file(s) with profile {profile}")
         self.save(record)
@@ -259,6 +278,10 @@ class StagingStore:
             wp = Path(record.waivers_path)
             if not wp.is_file() or digest(wp) != record.waivers_sha256:
                 changed.append(f"waivers:{wp.name}")
+        if record.spec_path and record.spec_sha256:
+            sp = Path(record.spec_path)
+            if not sp.is_file() or digest(sp) != record.spec_sha256:
+                changed.append(f"spec:{sp.name}")
         return changed
 
     # ------------------------------------------------------------ housekeeping

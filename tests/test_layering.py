@@ -166,6 +166,16 @@ def test_baseline_has_no_direct_cad_dependencies():
     _assert_no_cad_or_pipeline_imports("baseline.py")
 
 
+def test_spec_has_no_direct_cad_dependencies():
+    """spec.py must not import CAD libraries, parsers/, or pipeline."""
+    _assert_no_cad_or_pipeline_imports("spec.py")
+
+
+def test_attestation_has_no_direct_cad_dependencies():
+    """attestation.py must not import CAD libraries, parsers/, or pipeline."""
+    _assert_no_cad_or_pipeline_imports("attestation.py")
+
+
 if __name__ == "__main__":
     test_no_new_direct_cad_dependencies()
     test_known_debt_is_still_accurate()
@@ -176,4 +186,6 @@ if __name__ == "__main__":
     test_waivers_has_no_direct_cad_dependencies()
     test_config_has_no_direct_cad_dependencies()
     test_baseline_has_no_direct_cad_dependencies()
+    test_spec_has_no_direct_cad_dependencies()
+    test_attestation_has_no_direct_cad_dependencies()
     print("layering: ok (0 known debt)")

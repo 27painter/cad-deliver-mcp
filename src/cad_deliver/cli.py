@@ -30,6 +30,11 @@ import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from .attestation import (
+    build_statement,
+    save_statement,
+    sign_statement_with_cosign,
+)
 from .baseline import (
     DEFAULT_BASELINE_FILENAME,
     Baseline,
@@ -38,17 +43,22 @@ from .baseline import (
     load_baseline,
     save_baseline,
 )
-from .config import CONFIG_FILENAME, ConfigError, resolve_config
+from .config import CONFIG_FILENAME, Config, ConfigError, resolve_config
 from .core import KIND_BY_EXT
 from .models import Severity, Verdict
 from .pipeline import summarize, verify_file
 from .report_formats import to_github, to_junit, to_sarif
 from .rules import (
+    RulePluginError,
     available_profiles,
     explain_identifier,
+    load_entry_point_rules,
+    load_rules_from_dir,
+    register_profile,
     rules_catalog,
     suggest_identifiers,
 )
+from .spec import DeliverySpec, SpecError, load_spec
 from .waivers import (
     DEFAULT_WAIVERS_FILENAME,
     Waiver,
@@ -95,25 +105,53 @@ def classify(path: str) -> str | None:
     return KIND_BY_EXT.get(os.path.splitext(name)[1])
 
 
-def collect(targets: list[str]) -> list[str]:
+def collect(targets: list[str], *, exclude_paths: set[Path] | None = None) -> list[str]:
     files: list[str] = []
     skip_names = {
         DEFAULT_WAIVERS_FILENAME.lower(),
         CONFIG_FILENAME.lower(),
         DEFAULT_BASELINE_FILENAME.lower(),
     }
+    excluded = {p.resolve() for p in (exclude_paths or set())}
     for target in targets:
         if os.path.isdir(target):
             for root, _dirs, names in os.walk(target):
                 for name in names:
                     if name.lower() in skip_names:
                         continue
-                    files.append(os.path.join(root, name))
+                    candidate = os.path.join(root, name)
+                    if Path(candidate).resolve() in excluded:
+                        continue
+                    files.append(candidate)
         elif os.path.isfile(target):
             files.append(target)
         else:
             raise SystemExit(f"nothing at {target}")
     return sorted(set(files))
+
+
+def _bootstrap_plugins_and_config(
+    targets: list[str],
+    config_args: list[str],
+    rules_dirs: list[str],
+    isolated: bool,
+) -> Config:
+    if not isolated:
+        load_entry_point_rules()
+    for rdir in rules_dirs:
+        load_rules_from_dir(rdir)
+    cfg = resolve_config(targets, config_args=config_args, isolated=isolated)
+    for rdir in cfg.rules_dir:
+        load_rules_from_dir(rdir)
+    for pname, rids in cfg.profiles.items():
+        register_profile(pname, rids)
+    if cfg.profile is not None:
+        valid = set(available_profiles()) | DELIVERY_MODES
+        if cfg.profile not in valid:
+            raise ConfigError(
+                f"unknown profile {cfg.profile!r}; choose from {', '.join(sorted(valid))}"
+            )
+    return cfg
 
 
 def build_report(
@@ -129,6 +167,8 @@ def build_report(
     strict_waivers: bool = False,
     baseline: Baseline | None = None,
     baseline_error: str | None = None,
+    spec: DeliverySpec | None = None,
+    spec_error: str | None = None,
     severity_overrides: dict[str, Severity] | None = None,
     today: date | None = None,
 ) -> dict:
@@ -146,6 +186,8 @@ def build_report(
         strict_waivers=strict_waivers,
         baseline=baseline,
         baseline_error=baseline_error,
+        spec=spec,
+        spec_error=spec_error,
         rule_profile=rule_profile,
         severity_overrides=severity_overrides,
         today=today,
@@ -174,7 +216,7 @@ def build_report(
             "标准取值是否在表内（half 模式才核对）",
         ]
 
-    return {
+    payload: dict = {
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "profile": profile_value,
         "rule_profile": rule_profile,
@@ -190,6 +232,7 @@ def build_report(
         "waiver_issues": summary.waiver_issues,
         "baselined": summary.baselined,
         "baseline_issues": summary.baseline_issues,
+        "spec_issues": summary.spec_issues,
         "rules": rules,
         "files": [
             {
@@ -202,6 +245,9 @@ def build_report(
             for v in verdicts
         ],
     }
+    if spec is not None:
+        payload["spec"] = {"source": spec.source, "sha256": spec.sha256}
+    return payload
 
 
 def _stdout(line: str = "") -> None:
@@ -303,6 +349,11 @@ def _print_report(
                     "unknown is not a pass: baseline configuration is invalid, "
                     "so the delivery was not judged."
                 )
+            elif any(entry.get("id") == "spec.config" for entry in report.get("blocked", [])):
+                _stdout(
+                    "unknown is not a pass: delivery spec is invalid, "
+                    "so the delivery was not judged."
+                )
             elif all(entry.get("id") == "file.kind" for entry in report.get("blocked", [])):
                 _stdout(
                     "unknown is not a pass: none of the files matched a supported CAD format, "
@@ -326,8 +377,20 @@ def _cmd_rules(argv: list[str]) -> int:
         prog="cad-deliver rules",
         description="List all registered standard rules and built-in checks.",
     )
+    parser.add_argument("action", nargs="?", choices=("list",), default="list")
     parser.add_argument("--json", action="store_true", help="output the catalog as JSON")
+    parser.add_argument("--rules-dir", action="append", default=[], help="load external rules from directory")
+    parser.add_argument("--config", action="append", default=[], help="config file or inline override")
+    parser.add_argument("--isolated", action="store_true", help="ignore config files and entry points")
     args = parser.parse_args(argv)
+
+    try:
+        cfg = _bootstrap_plugins_and_config([], args.config, args.rules_dir, args.isolated)
+    except (ConfigError, RulePluginError) as exc:
+        sys.stderr.write(f"plugin/config error: {exc}\n")
+        return 2
+    for warning in cfg.warnings:
+        sys.stderr.write(f"warning: {warning}\n")
 
     catalog = rules_catalog()
     if args.json:
@@ -362,7 +425,16 @@ def _cmd_explain(argv: list[str]) -> int:
     )
     parser.add_argument("identifier", help="rule_id, machine code, or check ID to explain")
     parser.add_argument("--json", action="store_true", help="output the explanation as JSON")
+    parser.add_argument("--rules-dir", action="append", default=[], help="load external rules from directory")
+    parser.add_argument("--config", action="append", default=[], help="config file or inline override")
+    parser.add_argument("--isolated", action="store_true", help="ignore config files and entry points")
     args = parser.parse_args(argv)
+
+    try:
+        _bootstrap_plugins_and_config([], args.config, args.rules_dir, args.isolated)
+    except (ConfigError, RulePluginError) as exc:
+        sys.stderr.write(f"plugin/config error: {exc}\n")
+        return 2
 
     info = explain_identifier(args.identifier)
     if info is None:
@@ -422,13 +494,18 @@ def _cmd_baseline(argv: list[str]) -> int:
     parser.add_argument(
         "--profile",
         default=None,
-        choices=PROFILE_CHOICES,
         help=f"which rule set to run (default: config or {DEFAULT_PROFILE})",
     )
     parser.add_argument(
         "--out",
         default=DEFAULT_BASELINE_FILENAME,
         help=f"where to write the baseline JSON (default: {DEFAULT_BASELINE_FILENAME})",
+    )
+    parser.add_argument(
+        "--rules-dir",
+        action="append",
+        default=[],
+        help="load external rules from directory",
     )
     parser.add_argument(
         "--config",
@@ -445,10 +522,10 @@ def _cmd_baseline(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     try:
-        cfg = resolve_config(
-            args.targets, config_args=args.config, isolated=args.isolated
+        cfg = _bootstrap_plugins_and_config(
+            args.targets, args.config, args.rules_dir, args.isolated
         )
-    except ConfigError as exc:
+    except (ConfigError, RulePluginError) as exc:
         sys.stderr.write(f"config error: {exc}\n")
         return 2
     for warning in cfg.warnings:
@@ -514,7 +591,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--profile",
         default=None,
-        choices=PROFILE_CHOICES,
         help=f"which rule set to run (default: config or {DEFAULT_PROFILE})",
     )
     parser.add_argument("--out", default="delivery.json", help="where to write the report")
@@ -522,6 +598,32 @@ def main(argv: list[str] | None = None) -> int:
         "--require",
         default=None,
         help="comma-separated kinds that must be present, e.g. drawing,pdf or step",
+    )
+    parser.add_argument(
+        "--rules-dir",
+        action="append",
+        default=[],
+        help="load external rules from directory (repeatable)",
+    )
+    parser.add_argument(
+        "--spec",
+        default=None,
+        help="path to a declarative delivery spec TOML/JSON file",
+    )
+    parser.add_argument(
+        "--attestation",
+        default=None,
+        help="write an in-toto Statement v1 JSON file to this path",
+    )
+    parser.add_argument(
+        "--sign",
+        action="store_true",
+        help="sign --attestation using external cosign (optional)",
+    )
+    parser.add_argument(
+        "--sign-key",
+        default=None,
+        help="path to cosign signing key (used with --sign)",
     )
     parser.add_argument(
         "--config",
@@ -570,10 +672,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(raw_argv)
 
     try:
-        cfg = resolve_config(
-            args.targets, config_args=args.config, isolated=args.isolated
+        cfg = _bootstrap_plugins_and_config(
+            args.targets, args.config, args.rules_dir, args.isolated
         )
-    except ConfigError as exc:
+    except (ConfigError, RulePluginError) as exc:
         sys.stderr.write(f"config error: {exc}\n")
         return 2
     for warning in cfg.warnings:
@@ -586,7 +688,20 @@ def main(argv: list[str] | None = None) -> int:
     else:
         output_format = args.format
 
-    profile_value = args.profile or cfg.profile or DEFAULT_PROFILE
+    spec: DeliverySpec | None = None
+    spec_error: str | None = None
+    if args.spec:
+        try:
+            spec = load_spec(args.spec)
+        except SpecError as exc:
+            spec_error = str(exc)
+
+    profile_value = (
+        args.profile
+        or cfg.profile
+        or (spec.profile if spec and spec.profile else None)
+        or DEFAULT_PROFILE
+    )
     rule_profile, delivery_mode = resolve_profile(profile_value)
     severity_overrides = cfg.severity or None
     strict_waivers = args.strict_waivers or cfg.strict_waivers
@@ -596,6 +711,8 @@ def main(argv: list[str] | None = None) -> int:
         waiver_path: Path | None = Path(args.waivers)
     elif cfg.waivers:
         waiver_path = Path(cfg.waivers)
+    elif spec and spec.waivers:
+        waiver_path = Path(spec.waivers)
     elif args.isolated:
         waiver_path = None
     else:
@@ -622,13 +739,20 @@ def main(argv: list[str] | None = None) -> int:
         except BaselineError as exc:
             baseline_error = str(exc)
 
-    files = collect(args.targets)
+    exclude_paths: set[Path] = set()
+    for p in (waiver_path, baseline_path, Path(args.spec) if args.spec else None, Path(args.attestation) if args.attestation else None):
+        if p is not None:
+            exclude_paths.add(p)
+
+    files = collect(args.targets, exclude_paths=exclude_paths)
     verdicts = [
         verify_file(
             path,
             rule_profile,
             delivery_mode=delivery_mode,
             severity_overrides=severity_overrides,
+            extra_rules=spec.rules_for_kind(classify(path) or "other") if spec else None,
+            required_values=spec.values if (spec and spec.values) else None,
         )
         for path in files
     ]
@@ -650,6 +774,8 @@ def main(argv: list[str] | None = None) -> int:
         strict_waivers=strict_waivers,
         baseline=baseline,
         baseline_error=baseline_error,
+        spec=spec,
+        spec_error=spec_error,
         severity_overrides=severity_overrides,
     )
 
@@ -659,6 +785,16 @@ def main(argv: list[str] | None = None) -> int:
     with open(out, "w", encoding="utf-8", newline="\n") as handle:
         json.dump(payload, handle, indent=2, ensure_ascii=False)
         handle.write("\n")
+
+    if args.attestation:
+        stmt = build_statement(payload, severity_overrides=severity_overrides)
+        stmt_path = save_statement(stmt, args.attestation)
+        if args.sign:
+            try:
+                sign_statement_with_cosign(stmt_path, key_path=args.sign_key)
+            except RuntimeError as exc:
+                sys.stderr.write(f"sign error: {exc}\n")
+                return 2
 
     if output_format == "tty":
         _print_report(

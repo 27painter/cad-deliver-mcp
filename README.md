@@ -108,6 +108,8 @@ src/cad_deliver/
 │   ├── taxonomy.py    #   Compatibility re-export of cad_deliver.taxonomy
 │   ├── registry.py    #   PROFILES + SEVERITY_PROFILES + runner
 │   └── gb/            #   GB/T 14689 sheet, GB/T 4457.2 layers and closure, GB/T 10609.1 title block
+├── spec.py            # Declarative delivery requirement specs (--spec / MCP spec)
+├── attestation.py     # in-toto Statement v1 & optional DSSE / cosign helpers
 ├── config.py          # TOML config discovery, validation, and precedence merging
 ├── baseline.py        # Legacy-debt baseline generation and content fingerprints
 ├── waivers.py         # TOML waiver model, validation, auto-discovery, and matcher
@@ -340,7 +342,7 @@ python scripts/render_dxf_png.py          # 65 PNGs into benchmarks/renders/
 python scripts/eval_autocad_dws.py        # .dws reach, baseline_dws.csv
 python benchmarks/eval_vlm.py             # needs VLM_BASE/VLM_KEY/VLM_MODEL
 python benchmarks/score_vlm.py            # reason-matching against the injected defect
-python -m pytest tests/ -q                # 133 tests (96 = v1.1.1 archival snapshot)
+python -m pytest tests/ -q                # 144 tests (96 = v1.1.1 archival snapshot)
 ```
 
 No exported DXF is post-processed by this project. What lands in `fixtures/` is what
@@ -350,13 +352,16 @@ the CAD application wrote.
 ## CLI Usage & Exit Codes
 
 ```bash
-cad-deliver <dir|file>... [--profile LEGACY_COMPAT|GB_T_TIER1|GEOMETRY_ONLY] \
-                           [--require drawing,pdf] [--out delivery.json] \
+cad-deliver <dir|file>... [--profile LEGACY_COMPAT|GB_T_TIER1|GEOMETRY_ONLY|<custom>] \
+                           [--spec delivery-spec.toml] [--attestation statement.json [--sign]] \
+                           [--rules-dir ./company_rules] [--require drawing,pdf] [--out delivery.json] \
                            [--config file.toml|'key = value'] [--isolated] \
                            [--baseline .cad-deliver-baseline.json] [--show-baselined] \
                            [--waivers file.toml] [--strict-waivers] [--show-suppressed] \
                            [--format tty|json|sarif|junit|github] [--json] [--quiet]
 ```
+
+* **Extensibility (1.6.0):** Load external rule plugins via `cad_deliver.rules` entry points or `--rules-dir`, declare delivery requirements with `--spec`, and emit unsigned in-toto Statement v1 attestations (`signature: null`) with `--attestation` (optional external `cosign` via `--sign`). See [docs/extensibility.md](docs/extensibility.md).
 
 * **Config & baseline:** `cad-deliver.toml` or `pyproject.toml [tool.cad-deliver]` is discovered upward from the target directory (precedence: CLI > inline `--config` > explicit `--config` file > project > user > defaults; pass `--isolated` to disable discovery). Capture legacy debt with `cad-deliver baseline <dir|file>... --out .cad-deliver-baseline.json` and pass `--baseline` to enforce only new failures. See [docs/baseline.md](docs/baseline.md).
 
@@ -428,6 +433,9 @@ Individual test suites:
 * `tests/test_server.py` — End-to-end `stage → verify → commit`, SHA-256 tamper rejection, and collision refusal
 * `tests/test_verdict_aggregation.py` — Abstention propagation (`UNKNOWN`), unsupported files, and duplicate-filename refusal across CLI and MCP
 * `tests/test_cr_batches.py` — Corrupt PDF blocking, multi-path staging, TTL cleanup, GBK/UTF-8 mojibake warning, deduplicated `dim_text`, single-pass STEP, multi-page PDF, and target allowlist
+* `tests/test_external_rules.py` — Entry-point & `--rules-dir` external rules, custom profiles, fail-closed unknown rules, and plugin layering checks
+* `tests/test_spec.py` — `--spec` delivery specs, missing kinds/values, abstention propagation, and MCP spec pinning/tamper rejection
+* `tests/test_attestation.py` — in-toto Statement v1 subject SHA-256 verification, DSSE envelope round-trip, and MCP audit attachment
 * `tests/test_config.py` — Upward config discovery, precedence levels, `--isolated`, bad TOML errors, unknown-key warnings, and `severity` overrides
 * `tests/test_baseline.py` — Baseline generation/matching, edit-with-new-defect detection, `W_BASELINE_STALE`, `UNKNOWN`/`BLOCKED` refusal, and metadata skip
 * `tests/test_rules_doc.py` — `docs/rules.md` registry sync check, `rules` / `explain` CLI stability, unknown-ID suggestions, example fixture checks, and `deliver://rules` parity
@@ -450,15 +458,17 @@ The source code (`4,993` core LOC via `wc -l`), `96`-test suite (`2,814` test LO
 
 ## Versions
 
-### 1.5.0
+### 1.6.0
 
-Adds upward TOML configuration discovery (`cad-deliver.toml`, `pyproject.toml [tool.cad-deliver]`,
-user config, inline `--config "key = value"`, `--isolated`, and per-code `severity` overrides) and
-content-fingerprinted legacy baselines (`cad-deliver baseline`, `--baseline`, `--show-baselined`,
-`W_BASELINE_STALE`, `ruleset_digest`). See [docs/baseline.md](docs/baseline.md).
+Adds external rule plugins (`cad_deliver.rules` entry points, `--rules-dir`, custom `[profiles]`),
+declarative delivery specifications (`--spec` and MCP `deliver_stage(..., spec=...)` with SHA-256 pinning),
+and in-toto Statement v1 attestations (`--attestation`, DSSE helpers, MCP `deliver://audit/{id}` attachment,
+unsigned by default with optional external `cosign` via `--sign`). See [docs/extensibility.md](docs/extensibility.md).
 
 <details>
 <summary>Earlier releases</summary>
+
+- **1.5.0** — Added upward TOML configuration discovery (`cad-deliver.toml`, `pyproject.toml [tool.cad-deliver]`, user config, inline `--config`, `--isolated`, per-code `severity` overrides) and content-fingerprinted legacy baselines (`cad-deliver baseline`, `--baseline`, `--show-baselined`, `W_BASELINE_STALE`, `ruleset_digest`). See [docs/baseline.md](docs/baseline.md).
 
 - **1.4.1** — Added rule documentation metadata on `BaseStandardRule`, `cad-deliver rules [--json]`, `cad-deliver explain <CODE|rule_id> [--json]`, the read-only `deliver://rules` MCP resource, and auto-generated [docs/rules.md](docs/rules.md) (`scripts/gen_rules_doc.py --check`), guarded by `tests/test_rules_doc.py`.
 

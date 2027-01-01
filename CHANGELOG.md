@@ -9,6 +9,15 @@ Version `1.0.0` is the first release where every number quoted in the README can
 be reproduced from a file committed to this repository. Earlier releases could
 not make that claim, which is the whole point of the project.
 
+## [1.6.0] — 2027-01-01
+
+### Added
+
+- **External rule plugins & custom profiles (`cad_deliver/rules/base.py`, `cad_deliver/rules/registry.py`, `cad_deliver/config.py`):** Added `[project.entry-points."cad_deliver.rules"]` auto-discovery (`load_entry_point_rules`), `--rules-dir <dir>` loading (`load_rules_from_dir`), and config-defined `[profiles]` / `rules_dir`. External rules must subclass `BaseStandardRule`, carry a namespace prefix (e.g. `co.title_code`), avoid duplicates, and must not import `ezdxf`, `pymupdf`/`fitz`, or `cad_deliver.parsers`. Unknown rule IDs in custom profiles fail closed (exit `2`); `cad-deliver rules [list] [--json]` labels rules with `source: builtin|external`.
+- **Declarative delivery specifications (`cad_deliver/spec.py`):** Added `--spec <file.toml|.json>` and MCP `deliver_stage(..., spec=...)` (supporting file paths and inline JSON). Validates `profile`, `require` (`[{kind, rules}]`), `values` (`material`, `ra`, `fit`, `heat_treatment`, `surface_treatment`, `general_tolerance`), and `waivers`. Missing kinds/values yield `FAIL`; abstained or absent required rules yield `UNKNOWN`; invalid specs report `spec.config` `BLOCKED` (`UNKNOWN`, exit `2`). Spec SHA-256 is recorded in `delivery.json` and pinned on `StagingRecord` (`E_HASH_CHANGED` on tampering).
+- **in-toto Statement v1 attestations (`cad_deliver/attestation.py`):** Added `--attestation <path>` (plus optional external `cosign` via `--sign` / `--sign-key`), `verify_statement()`, DSSE PAE envelope helpers (`dsse_pae`, `wrap_dsse`, `unwrap_dsse`), and attached `attestation` to the MCP `deliver://audit/{staging_id}` resource after verification. Unsigned by default (`predicate.signature = null`).
+- **Tests & docs (`docs/extensibility.md`, `tests/fixtures/ext_rule/`, `tests/test_external_rules.py`, `tests/test_spec.py`, `tests/test_attestation.py`):** Added 9 new tests plus layering assertions for `spec.py` and `attestation.py` in `tests/test_layering.py`.
+
 ## [1.5.0] — 2027-01-01
 
 ### Added

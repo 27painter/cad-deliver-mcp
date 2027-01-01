@@ -119,6 +119,8 @@ src/cad_deliver/
 │   ├── taxonomy.py    #   cad_deliver.taxonomy 的兼容再导出
 │   ├── registry.py    #   PROFILES + SEVERITY_PROFILES + 执行器
 │   └── gb/            #   GB/T 14689 幅面、GB/T 4457.2 图层与闭合、GB/T 10609.1 标题栏
+├── spec.py            # 声明式交付需求规格（--spec / MCP spec）
+├── attestation.py     # in-toto Statement v1 与可选 DSSE / cosign 辅助
 ├── config.py          # TOML 配置向上发现、校验与优先级合并
 ├── baseline.py        # 历史欠账基线生成与内容指纹匹配
 ├── waivers.py         # TOML 豁免模型、校验、自动发现与匹配器
@@ -213,13 +215,16 @@ python -c "import glob, os, subprocess, sys, tempfile; out=os.path.join(tempfile
 ## 命令行用法与退出码
 
 ```bash
-cad-deliver <目录|文件>... [--profile LEGACY_COMPAT|GB_T_TIER1|GEOMETRY_ONLY] \
-                            [--require drawing,pdf] [--out delivery.json] \
+cad-deliver <目录|文件>... [--profile LEGACY_COMPAT|GB_T_TIER1|GEOMETRY_ONLY|<自定义>] \
+                            [--spec delivery-spec.toml] [--attestation statement.json [--sign]] \
+                            [--rules-dir ./company_rules] [--require drawing,pdf] [--out delivery.json] \
                             [--config file.toml|'key = value'] [--isolated] \
                             [--baseline .cad-deliver-baseline.json] [--show-baselined] \
                             [--waivers file.toml] [--strict-waivers] [--show-suppressed] \
                             [--format tty|json|sarif|junit|github] [--json] [--quiet]
 ```
+
+* **扩展能力（1.6.0）：** 通过 `cad_deliver.rules` entry point 或 `--rules-dir` 加载外部规则，通过 `--spec` 声明交付需求，通过 `--attestation` 输出未签名的 in-toto Statement v1 声明（`signature: null`，可选通过 `--sign` 调用外部 `cosign`）。详见 [docs/extensibility.md](docs/extensibility.md)。
 
 * **配置与基线：** 从目标目录向上自动发现 `cad-deliver.toml` 或 `pyproject.toml [tool.cad-deliver]`（优先级：CLI > 内联 `--config` > 显式 `--config` 文件 > 项目配置 > 用户配置 > 默认；`--isolated` 可关闭全部发现）。通过 `cad-deliver baseline <目录|文件>... --out .cad-deliver-baseline.json` 生成基线并用 `--baseline` 只拦新增错误。详见 [docs/baseline.md](docs/baseline.md)。
 
@@ -300,6 +305,9 @@ python tests/test_rules.py
 * `tests/test_server.py` —— 端到端 `stage → verify → commit`、SHA-256 篡改拒绝、同名冲突拒绝
 * `tests/test_verdict_aggregation.py` —— 弃权传播（`UNKNOWN`）、未知类型阻断及重名拒绝（CLI 与 MCP）
 * `tests/test_cr_batches.py` —— 损坏 PDF 阻断、多路径暂存、TTL 清理、GBK/UTF-8 编码告警、`dim_text` 去重、单次 STEP 遍历、多页 PDF 与目标路径白名单
+* `tests/test_external_rules.py` —— entry point 与 `--rules-dir` 外部规则加载、自定义 profile、未知规则 fail-closed 与插件分层约束
+* `tests/test_spec.py` —— `--spec` 交付需求驱动、缺项/缺值 FAIL、弃权 UNKNOWN 及 MCP 哈希锁定/防篡改
+* `tests/test_attestation.py` —— in-toto Statement v1 subject SHA-256 校验、DSSE 往返与 MCP 审计资源附带
 * `tests/test_config.py` —— 向上配置发现、多级优先级、`--isolated`、坏 TOML 报错、未知键告警与 `severity` 覆盖
 * `tests/test_baseline.py` —— 基线生成与匹配、改文件后新增缺陷仍阻断、`W_BASELINE_STALE`、不压制 `UNKNOWN`/`BLOCKED` 与元数据忽略
 * `tests/test_rules_doc.py` —— `docs/rules.md` 与注册表同步断言、`rules` / `explain` 命令稳定性、未知 ID 提示、示例夹具存在性及 `deliver://rules` 一致性
@@ -322,15 +330,17 @@ python tests/test_rules.py
 
 ## 版本
 
-### 1.5.0
+### 1.6.0
 
-新增 TOML 配置向上发现（`cad-deliver.toml`、`pyproject.toml [tool.cad-deliver]`、用户配置、
-内联 `--config "key = value"`、`--isolated` 及按 code 的 `severity` 覆盖）与基于内容指纹的历史基线
-（`cad-deliver baseline`、`--baseline`、`--show-baselined`、`W_BASELINE_STALE`、`ruleset_digest`）。
-详见 [docs/baseline.md](docs/baseline.md)。
+新增外部规则插件入口（`cad_deliver.rules` entry point、`--rules-dir`、自定义 `[profiles]`）、
+声明式交付需求（`--spec` 与 MCP `deliver_stage(..., spec=...)` 哈希锁定）以及 in-toto Statement v1
+声明（`--attestation`、DSSE 辅助函数、MCP `deliver://audit/{id}` 附带，默认 `signature: null`，
+可选通过 `--sign` 调用外部 `cosign`）。详见 [docs/extensibility.md](docs/extensibility.md)。
 
 <details>
 <summary>更早版本</summary>
+
+- **1.5.0** — 新增 TOML 配置向上发现（`cad-deliver.toml`、`pyproject.toml [tool.cad-deliver]`、用户配置、内联 `--config`、`--isolated` 及按 code 的 `severity` 覆盖）与基于内容指纹的历史基线（`cad-deliver baseline`、`--baseline`、`--show-baselined`、`W_BASELINE_STALE`、`ruleset_digest`）。详见 [docs/baseline.md](docs/baseline.md)。
 
 - **1.4.1** — 在 `BaseStandardRule` 上补齐规则文档元数据，新增 `cad-deliver rules [--json]` 与 `cad-deliver explain <CODE|rule_id> [--json]`、只读 MCP 资源 `deliver://rules` 以及由注册表自动生成的 [docs/rules.md](docs/rules.md)（`scripts/gen_rules_doc.py --check`）。
 

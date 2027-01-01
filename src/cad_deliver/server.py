@@ -56,11 +56,13 @@ from datetime import datetime, timezone  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
+from .attestation import build_statement_from_record  # noqa: E402
 from .baseline import DEFAULT_BASELINE_FILENAME  # noqa: E402
 from .config import CONFIG_FILENAME  # noqa: E402
 from .models import StageState, Verdict  # noqa: E402
 from .pipeline import classify, summarize, verify_file  # noqa: E402
 from .rules import DEFAULT_PROFILE, available_profiles, rules_catalog  # noqa: E402
+from .spec import DeliverySpec, SpecError, load_spec  # noqa: E402
 from .state_machine import DuplicateNameError, StagingStore  # noqa: E402
 from .waivers import (  # noqa: E402
     DEFAULT_WAIVERS_FILENAME,
@@ -198,6 +200,7 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         paths: str | list[str],
         profile: str = DEFAULT_PROFILE,
         waivers: str | None = None,
+        spec: str | dict | None = None,
     ) -> dict[str, Any]:
         """Copy files into a staging area and record their SHA-256.
 
@@ -207,8 +210,29 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         (no standard rules, file checks only). `waivers` optionally pins a TOML
         waivers file by path and SHA-256 (when omitted, a
         `.cad-deliver-waivers.toml` alongside `paths` is auto-discovered).
+        `spec` optionally accepts a delivery spec file path or inline JSON
+        object/string and pins its SHA-256.
         Nothing is judged here — this only records what is being delivered.
         """
+        loaded_spec: DeliverySpec | None = None
+        spec_path: Path | None = None
+        spec_inline: str | None = None
+        spec_sha: str | None = None
+        if spec is not None:
+            try:
+                loaded_spec = load_spec(spec)
+            except SpecError as exc:
+                return {"ok": False, "code": "E_INVALID_SPEC", "reason": str(exc)}
+            spec_sha = loaded_spec.sha256
+            if isinstance(spec, dict):
+                spec_inline = json.dumps(spec, sort_keys=True, ensure_ascii=False)
+            elif isinstance(spec, str) and spec.lstrip().startswith("{"):
+                spec_inline = spec
+            else:
+                spec_path = Path(spec).resolve()
+            if loaded_spec.profile and profile == DEFAULT_PROFILE:
+                profile = loaded_spec.profile
+
         if profile not in available_profiles():
             return {
                 "ok": False,
@@ -228,6 +252,15 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
                     "reason": f"waivers file not found: {waivers}",
                 }
             resolved_waivers = candidate.resolve()
+        elif loaded_spec and loaded_spec.waivers:
+            candidate = Path(loaded_spec.waivers)
+            if not candidate.is_file():
+                return {
+                    "ok": False,
+                    "code": "E_NO_INPUT",
+                    "reason": f"spec waivers file not found: {loaded_spec.waivers}",
+                }
+            resolved_waivers = candidate.resolve()
         else:
             resolved_waivers = discover_waivers(input_items)
 
@@ -235,6 +268,9 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             files = _expand(paths, exclude_root=store.root)
         except FileNotFoundError as exc:
             return {"ok": False, "code": "E_NO_INPUT", "reason": str(exc)}
+
+        if spec_path is not None:
+            files = [p for p in files if Path(p).resolve() != spec_path]
 
         if not files:
             return {"ok": False, "code": "E_NO_INPUT", "reason": "no file to stage"}
@@ -244,7 +280,14 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         to_stage = supported if supported else files
 
         try:
-            record = store.create(to_stage, profile, waivers_path=resolved_waivers)
+            record = store.create(
+                to_stage,
+                profile,
+                waivers_path=resolved_waivers,
+                spec_path=spec_path,
+                spec_inline=spec_inline,
+                spec_sha256=spec_sha,
+            )
         except DuplicateNameError as exc:
             return {
                 "ok": False,
@@ -275,6 +318,11 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
                 "path": record.waivers_path,
                 "sha256": record.waivers_sha256,
             }
+        if record.spec_sha256:
+            result["spec"] = {
+                "path": record.spec_path or "inline",
+                "sha256": record.spec_sha256,
+            }
         if unsupported:
             result["note"] = (
                 f"{len(unsupported)} unsupported file(s) will not be judged: "
@@ -289,8 +337,8 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         Runs no CAD application. A verdict of PASS means the files hold up;
         FAIL means they do not; UNKNOWN means a reader was missing, waiver
         config was invalid, or critical rules abstained. The staged bytes (and
-        any pinned waivers file) are re-hashed first, so edits after staging
-        are caught here.
+        any pinned waivers/spec files) are re-hashed first, so edits after
+        staging are caught here.
         """
         try:
             record = store.load(staging_id)
@@ -331,6 +379,19 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             except WaiverConfigError as exc:
                 waiver_error = str(exc)
 
+        loaded_spec: DeliverySpec | None = None
+        spec_error: str | None = None
+        if record.spec_path:
+            try:
+                loaded_spec = load_spec(record.spec_path)
+            except SpecError as exc:
+                spec_error = str(exc)
+        elif record.spec_inline:
+            try:
+                loaded_spec = load_spec(record.spec_inline)
+            except SpecError as exc:
+                spec_error = str(exc)
+
         verdicts = []
         source_paths: dict[str, str] = {}
         files = []
@@ -339,7 +400,16 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         fixes: list[str] = []
         for item in record.files:
             staged_path = store.files_dir(staging_id) / item.rel
-            verdict = verify_file(staged_path, record.profile)
+            verdict = verify_file(
+                staged_path,
+                record.profile,
+                extra_rules=loaded_spec.rules_for_kind(classify(str(staged_path)) or "other")
+                if loaded_spec
+                else None,
+                required_values=loaded_spec.values
+                if (loaded_spec and loaded_spec.values)
+                else None,
+            )
             verdicts.append(verdict)
             source_paths[verdict.path] = item.source
             files.append(verdict.as_dict())
@@ -358,6 +428,8 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             waivers=waivers_list,
             waiver_error=waiver_error,
             strict_waivers=strict_waivers,
+            spec=loaded_spec,
+            spec_error=spec_error,
             source_paths=source_paths,
         )
         overall = summary.verdict
@@ -367,6 +439,7 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         record.rules = rules
         record.waived = summary.waived
         record.waiver_issues = summary.waiver_issues
+        record.spec_issues = summary.spec_issues
         record.counts = {
             "files": summary.counts["files"],
             "errors": summary.counts["failures"],
@@ -387,6 +460,8 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
                 record.code = "E_NOT_JUDGED"
                 if waiver_error is not None:
                     record.reason = f"waiver configuration is invalid: {waiver_error}"
+                elif spec_error is not None:
+                    record.reason = f"delivery spec is invalid: {spec_error}"
                 elif summary.blocked:
                     record.reason = (
                         "a reader was missing or file type was unsupported, "
@@ -419,6 +494,7 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             "rules": rules,
             "waived": record.waived,
             "waiver_issues": record.waiver_issues,
+            "spec_issues": record.spec_issues,
             "fixes": fixes,
             "code": record.code,
             "reason": record.reason,
@@ -593,9 +669,12 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
 
     @mcp.resource("deliver://audit/{staging_id}")
     def audit(staging_id: str) -> str:
-        """Full audit record: hashes, every verify attempt, findings and fixes."""
+        """Full audit record: hashes, every verify attempt, findings, fixes, and attestation."""
         try:
-            return json.dumps(store.audit(staging_id), indent=2, ensure_ascii=False)
+            data = store.audit(staging_id)
+            if data.get("verdict"):
+                data["attestation"] = build_statement_from_record(data)
+            return json.dumps(data, indent=2, ensure_ascii=False)
         except (KeyError, json.JSONDecodeError):
             return json.dumps({"error": f"no staging record {staging_id}"}, ensure_ascii=False)
 

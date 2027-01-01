@@ -174,7 +174,11 @@ def _extract_findings(report: dict) -> list[_Finding]:
                     )
                 )
 
-    for wi in (*report.get("waiver_issues", []), *report.get("baseline_issues", [])):
+    for wi in (
+        *report.get("waiver_issues", []),
+        *report.get("baseline_issues", []),
+        *report.get("spec_issues", []),
+    ):
         sev = wi.get("severity")
         category, blocked = _severity_to_category(sev)
         code = (
@@ -193,6 +197,8 @@ def _extract_findings(report: dict) -> list[_Finding]:
                     if code == "waiver.config"
                     else "fix or regenerate the baseline file and verify again"
                     if code == "baseline.config"
+                    else "fix the delivery spec file and verify again"
+                    if code == "spec.config"
                     else "regenerate the baseline with 'cad-deliver baseline'"
                     if code == "W_BASELINE_STALE"
                     else "renew or remove the expired waiver"
@@ -390,6 +396,11 @@ def _build_sarif_rules(report: dict, findings: list[_Finding]) -> list[dict]:
             "Stale baseline",
             "The baseline rule_profile or ruleset_digest does not match the current run.",
             False,
+        ),
+        "spec.config": (
+            "Invalid delivery spec",
+            "The delivery spec could not be loaded or failed validation. UNKNOWN is not a pass.",
+            True,
         ),
     }
     for finding in findings:

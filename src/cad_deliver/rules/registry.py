@@ -23,9 +23,19 @@ import difflib
 import hashlib
 import json
 
+from collections.abc import Sequence
+
 from ..core import FIX_HINTS
 from ..models import ParsedDrawing, Severity
-from .base import BaseStandardRule, Evidence, RuleContext, RuleResult, all_rules, get_rule
+from .base import (
+    BaseStandardRule,
+    Evidence,
+    RuleContext,
+    RulePluginError,
+    RuleResult,
+    all_rules,
+    get_rule,
+)
 from .codes import ALL_CODES, Code
 
 PROFILES: dict[str, list[str]] = {
@@ -59,6 +69,28 @@ PROFILES: dict[str, list[str]] = {
 }
 
 DEFAULT_PROFILE = "GB_T_TIER1"
+_BUILTIN_PROFILES: dict[str, list[str]] = {k: list(v) for k, v in PROFILES.items()}
+
+
+def register_profile(name: str, rule_ids: Sequence[str]) -> None:
+    """Register or replace a custom profile after verifying every rule_id exists."""
+    if not isinstance(name, str) or not name.strip():
+        raise RulePluginError(f"profile name must be a non-empty string, got {name!r}")
+    registered = all_rules()
+    ids = list(rule_ids)
+    unknown = [rid for rid in ids if rid not in registered]
+    if unknown:
+        raise RulePluginError(
+            f"profile {name!r} references unknown rule(s): {', '.join(unknown)}"
+        )
+    PROFILES[name.strip()] = ids
+
+
+def reset_custom_profiles() -> None:
+    """Restore PROFILES to the built-in definitions (used mainly by tests)."""
+    PROFILES.clear()
+    for k, v in _BUILTIN_PROFILES.items():
+        PROFILES[k] = list(v)
 
 
 SEVERITY_PROFILES: dict[str, dict[str, Severity]] = {

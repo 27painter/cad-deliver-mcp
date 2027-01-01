@@ -14,6 +14,11 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+import importlib.metadata
+import importlib.util
+import os
+from pathlib import Path
+import re
 from typing import Literal
 
 from ..models import ParsedDrawing, Severity
@@ -123,6 +128,18 @@ class BaseStandardRule(ABC):
 _RULES: dict[str, type[BaseStandardRule]] = {}
 
 
+class RulePluginError(ValueError):
+    """Raised when an external rule fails validation or loading."""
+
+
+_RULE_ID_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z0-9_.-]+$")
+_FORBIDDEN_PLUGIN_IMPORTS = re.compile(
+    r"^\s*(?:import|from)\s+(?:ezdxf|fitz|pymupdf|cad_deliver\.parsers)\b"
+    r"|^\s*from\s+(?:\.\.|cad_deliver)\s+import\s+.*\bparsers\b",
+    re.MULTILINE,
+)
+
+
 def register_rule(cls: type[BaseStandardRule]) -> type[BaseStandardRule]:
     if not getattr(cls, "rule_id", None):
         raise ValueError(f"{cls.__name__} has no rule_id")
@@ -130,6 +147,133 @@ def register_rule(cls: type[BaseStandardRule]) -> type[BaseStandardRule]:
         raise ValueError(f"duplicate rule_id: {cls.rule_id}")
     _RULES[cls.rule_id] = cls
     return cls
+
+
+def validate_and_register_external_rule(
+    cls: type, *, source: str = "external"
+) -> str:
+    """Validate and register an external BaseStandardRule subclass."""
+    if not (isinstance(cls, type) and issubclass(cls, BaseStandardRule) and cls is not BaseStandardRule):
+        raise RulePluginError(
+            f"external rule {cls!r} must be a subclass of BaseStandardRule"
+        )
+    rule_id = getattr(cls, "rule_id", None)
+    if not isinstance(rule_id, str) or not _RULE_ID_RE.match(rule_id):
+        raise RulePluginError(
+            f"{cls.__name__}: external rule_id {rule_id!r} must carry a namespace prefix "
+            f"(e.g. 'co.title_code')"
+        )
+    if rule_id in _RULES and _RULES[rule_id] is not cls:
+        raise RulePluginError(f"duplicate rule_id: {rule_id!r}")
+    cls.source = source
+    _RULES[rule_id] = cls
+    return rule_id
+
+
+def _extract_rule_classes(obj: object) -> list[type[BaseStandardRule]]:
+    if isinstance(obj, type) and issubclass(obj, BaseStandardRule) and obj is not BaseStandardRule:
+        return [obj]
+    if callable(obj):
+        produced = obj()
+        if isinstance(produced, type):
+            return [produced] if issubclass(produced, BaseStandardRule) and produced is not BaseStandardRule else []
+        if isinstance(produced, (list, tuple)):
+            return [
+                c
+                for c in produced
+                if isinstance(c, type) and issubclass(c, BaseStandardRule) and c is not BaseStandardRule
+            ]
+        return []
+    if hasattr(obj, "__dict__"):
+        found: list[type[BaseStandardRule]] = []
+        mod_name = getattr(obj, "__name__", None)
+        for val in vars(obj).values():
+            if (
+                isinstance(val, type)
+                and issubclass(val, BaseStandardRule)
+                and val is not BaseStandardRule
+                and (mod_name is None or val.__module__ == mod_name)
+            ):
+                found.append(val)
+        return found
+    return []
+
+
+def load_entry_point_rules(group: str = "cad_deliver.rules") -> list[str]:
+    """Load external rules declared via `[project.entry-points.\"cad_deliver.rules\"]`."""
+    loaded_ids: list[str] = []
+    eps = importlib.metadata.entry_points(group=group)
+    for ep in eps:
+        try:
+            target = ep.load()
+        except Exception as exc:  # noqa: BLE001
+            raise RulePluginError(
+                f"failed to load entry point {ep.name!r} ({ep.value}): {type(exc).__name__}: {exc}"
+            ) from exc
+        classes = _extract_rule_classes(target)
+        if not classes:
+            raise RulePluginError(
+                f"entry point {ep.name!r} ({ep.value}) did not provide a BaseStandardRule subclass"
+            )
+        for cls in classes:
+            loaded_ids.append(validate_and_register_external_rule(cls, source="external"))
+    return loaded_ids
+
+
+def load_rules_from_dir(rules_dir: str | os.PathLike) -> list[str]:
+    """Load external rule Python files from a directory (`--rules-dir`)."""
+    root = Path(rules_dir)
+    if not root.is_dir():
+        raise RulePluginError(f"rules directory not found: {root}")
+
+    loaded_ids: list[str] = []
+    for py_file in sorted(root.glob("*.py")):
+        if py_file.name.startswith("_"):
+            continue
+        try:
+            text = py_file.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise RulePluginError(f"cannot read external rule file {py_file}: {exc}") from exc
+
+        if _FORBIDDEN_PLUGIN_IMPORTS.search(text):
+            raise RulePluginError(
+                f"external rule {py_file} violates layering: must not import ezdxf, pymupdf/fitz, or cad_deliver.parsers"
+            )
+
+        mod_name = f"cad_deliver_ext_{py_file.stem}_{abs(hash(str(py_file.resolve())))}"
+        spec = importlib.util.spec_from_file_location(mod_name, str(py_file))
+        if spec is None or spec.loader is None:
+            raise RulePluginError(f"cannot create import spec for {py_file}")
+        module = importlib.util.module_from_spec(spec)
+        snapshot = dict(_RULES)
+        try:
+            spec.loader.exec_module(module)
+        except Exception as exc:  # noqa: BLE001
+            _RULES.clear()
+            _RULES.update(snapshot)
+            raise RulePluginError(
+                f"failed to import external rule file {py_file}: {type(exc).__name__}: {exc}"
+            ) from exc
+
+        # Restore registry before explicit validation so files that used
+        # @register_rule still go through prefix, duplicate, and source checks.
+        _RULES.clear()
+        _RULES.update(snapshot)
+
+        classes = _extract_rule_classes(module)
+        if not classes:
+            raise RulePluginError(
+                f"external rule file {py_file} defines no BaseStandardRule subclass"
+            )
+        for cls in classes:
+            loaded_ids.append(validate_and_register_external_rule(cls, source="external"))
+    return loaded_ids
+
+
+def unregister_external_rules() -> None:
+    """Remove all non-builtin rules (used mainly by tests)."""
+    for rule_id in [k for k, cls in _RULES.items() if getattr(cls, "source", "builtin") != "builtin"]:
+        del _RULES[rule_id]
 
 
 def get_rule(rule_id: str) -> BaseStandardRule:

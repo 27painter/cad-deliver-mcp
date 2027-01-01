@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .models import Severity
-from .rules import available_profiles
+from .rules import all_rules, available_profiles
 from .rules.codes import ALL_CODES
 from .waivers import KNOWN_CHECK_IDS
 
@@ -39,6 +39,8 @@ KNOWN_CONFIG_KEYS = frozenset(
         "format",
         "strict_waivers",
         "show_suppressed",
+        "profiles",
+        "rules_dir",
     }
 )
 
@@ -59,6 +61,8 @@ class Config:
     format: str | None = None
     strict_waivers: bool = False
     show_suppressed: bool = False
+    profiles: dict[str, list[str]] = field(default_factory=dict)
+    rules_dir: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     _explicit: frozenset[str] = field(default_factory=frozenset, repr=False, compare=False)
@@ -92,15 +96,42 @@ def parse_config_table(
     explicit: set[str] = set()
     cfg = Config(sources=[source], warnings=warnings)
 
-    valid_profiles = set(available_profiles()) | {"normal", "half"}
+    if "profiles" in table:
+        raw = table["profiles"]
+        if not isinstance(raw, dict):
+            raise ConfigError(f"{source}: 'profiles' must be a table mapping profile name to list of rule IDs")
+        parsed_profiles: dict[str, list[str]] = {}
+        for pname, rids in raw.items():
+            if not isinstance(pname, str) or not pname.strip():
+                raise ConfigError(f"{source}: profile name in [profiles] must be a non-empty string")
+            if not isinstance(rids, list) or not all(isinstance(r, str) and r.strip() for r in rids):
+                raise ConfigError(f"{source}: profile {pname!r} must map to a list of non-empty rule ID strings")
+            parsed_profiles[pname.strip()] = [r.strip() for r in rids]
+        cfg.profiles = parsed_profiles
+        explicit.add("profiles")
+
+    if "rules_dir" in table:
+        raw = table["rules_dir"]
+        if isinstance(raw, str):
+            raw_dirs = [raw]
+        elif isinstance(raw, list) and all(isinstance(d, str) and d.strip() for d in raw):
+            raw_dirs = list(raw)
+        else:
+            raise ConfigError(f"{source}: 'rules_dir' must be a string path or list of paths")
+        cfg.rules_dir = [_resolve_rel(d.strip(), base_dir) for d in raw_dirs]
+        explicit.add("rules_dir")
+
+    valid_profiles = set(available_profiles()) | {"normal", "half"} | set(cfg.profiles)
     if "profile" in table:
         raw = table["profile"]
-        if not isinstance(raw, str) or raw not in valid_profiles:
+        if not isinstance(raw, str) or not raw.strip():
+            raise ConfigError(f"{source}: 'profile' must be a non-empty string")
+        cfg.profile = raw.strip()
+        explicit.add("profile")
+        if cfg.profile not in valid_profiles and "profiles" not in table and "rules_dir" not in table:
             raise ConfigError(
                 f"{source}: invalid profile {raw!r}; choose from {', '.join(sorted(valid_profiles))}"
             )
-        cfg.profile = raw
-        explicit.add("profile")
 
     if "require" in table:
         raw = table["require"]
@@ -152,7 +183,10 @@ def parse_config_table(
         raw = table["severity"]
         if not isinstance(raw, dict):
             raise ConfigError(f"{source}: 'severity' must be a table mapping code/check to 'error' or 'warning'")
-        known_codes = ALL_CODES | KNOWN_CHECK_IDS
+        external_codes = {
+            c for cls in all_rules().values() for c in getattr(cls, "codes", ())
+        }
+        known_codes = ALL_CODES | KNOWN_CHECK_IDS | external_codes
         sev_map: dict[str, Severity] = {}
         for code, level in raw.items():
             if not isinstance(code, str) or code not in known_codes:
@@ -286,6 +320,12 @@ def merge_configs(*configs: Config) -> Config:
         if "show_suppressed" in cfg._explicit:
             merged.show_suppressed = cfg.show_suppressed
             explicit.add("show_suppressed")
+        if "profiles" in cfg._explicit:
+            merged.profiles.update(cfg.profiles)
+            explicit.add("profiles")
+        if "rules_dir" in cfg._explicit:
+            merged.rules_dir.extend(cfg.rules_dir)
+            explicit.add("rules_dir")
     merged._explicit = frozenset(explicit)
     return merged
 

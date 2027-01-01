@@ -30,7 +30,17 @@ from .geometry import dxf_checks, model_checks, pdf_checks, review_checks, step_
 from .models import Check, ParsedDrawing, Severity, Verdict
 from .parsers import dxf as dxf_parser
 from .parsers import pdf as pdf_parser
-from .rules import DEFAULT_PROFILE, PROFILES, RuleResult, ruleset_digest, run_profile
+from .rules import (
+    DEFAULT_PROFILE,
+    PROFILES,
+    Evidence,
+    RuleResult,
+    context_for,
+    get_rule,
+    ruleset_digest,
+    run_profile,
+)
+from .spec import OPTIONAL_STANDARD_CHECKS, SPEC_VALUE_CHECKS, DeliverySpec
 from .waivers import Waiver
 
 
@@ -175,11 +185,129 @@ class DeliveryVerdict:
 # ---------------------------------------------------------------- one file
 
 
+def _apply_required_values(
+    verdict: FileVerdict,
+    drawing: ParsedDrawing,
+    delivery_mode: str,
+    required_values: dict[str, bool],
+) -> None:
+    wanted_keys = [k for k, v in required_values.items() if v]
+    if not wanted_keys:
+        return
+    if delivery_mode == "half":
+        pool = {c.ident: i for i, c in enumerate(verdict.checks)}
+        for key in wanted_keys:
+            for check_id in SPEC_VALUE_CHECKS.get(key, ()):
+                idx = pool.get(check_id)
+                if idx is None:
+                    continue
+                chk = verdict.checks[idx]
+                if (
+                    check_id in OPTIONAL_STANDARD_CHECKS
+                    and chk.ok
+                    and chk.severity == Severity.WARNING.value
+                    and chk.detail.startswith("no ")
+                ):
+                    verdict.checks[idx] = Check(
+                        check_id,
+                        False,
+                        f"required by spec: {chk.detail}",
+                        severity=Severity.ERROR.value,
+                    )
+        return
+
+    from .standards import check_standards
+
+    std_checks = {c.ident: c for c in check_standards(drawing)}
+    existing_ids = {c.ident for c in verdict.checks}
+    for key in wanted_keys:
+        for check_id in SPEC_VALUE_CHECKS.get(key, ()):
+            chk = std_checks.get(check_id)
+            if chk is None or check_id in existing_ids:
+                continue
+            if (
+                check_id in OPTIONAL_STANDARD_CHECKS
+                and chk.ok
+                and chk.severity == Severity.WARNING.value
+                and chk.detail.startswith("no ")
+            ):
+                chk = Check(
+                    check_id,
+                    False,
+                    f"required by spec: {chk.detail}",
+                    severity=Severity.ERROR.value,
+                )
+            verdict.checks.append(chk)
+            existing_ids.add(check_id)
+
+
+def _run_extra_rules(
+    drawing: ParsedDrawing,
+    profile: str,
+    existing_rule_ids: set[str],
+    extra_rules: Sequence[str],
+    severity_overrides: dict[str, Severity] | None = None,
+) -> list[RuleResult]:
+    missing = [rid for rid in extra_rules if rid not in existing_rule_ids]
+    if not missing:
+        return []
+    ctx = context_for(profile, severity_overrides=severity_overrides)
+    out: list[RuleResult] = []
+    for rule_id in missing:
+        try:
+            rule = get_rule(rule_id)
+        except KeyError as exc:
+            out.append(
+                RuleResult(
+                    rule_id=rule_id,
+                    code="E_RULE_CRASHED",
+                    ok=False,
+                    severity=Severity.BLOCKED,
+                    detail=str(exc),
+                    fix="load the rule plugin or fix the spec rule reference",
+                )
+            )
+            continue
+        try:
+            reason = rule.precondition(drawing)
+        except Exception as exc:  # noqa: BLE001
+            reason = f"precondition raised {type(exc).__name__}: {exc}"
+        if reason:
+            out.append(
+                RuleResult(
+                    rule_id=rule_id,
+                    code="NOT_APPLICABLE",
+                    ok=True,
+                    severity=Severity.WARNING,
+                    detail=f"{rule_id} does not apply to this artefact: {reason}",
+                    evidence=[Evidence("name", "rule", rule_id)],
+                    applicable=False,
+                )
+            )
+            continue
+        try:
+            out.extend(rule.check(drawing, ctx))
+        except Exception as exc:  # noqa: BLE001
+            out.append(
+                RuleResult(
+                    rule_id=rule_id,
+                    code="E_RULE_CRASHED",
+                    ok=False,
+                    severity=Severity.BLOCKED,
+                    detail=f"{rule_id} raised {type(exc).__name__}: {exc}",
+                    fix="report this rule as unusable; do not treat the delivery as passed",
+                )
+            )
+    return out
+
+
 def verify_file(
     path: str | os.PathLike,
     profile: str = DEFAULT_PROFILE,
     delivery_mode: str = "normal",
     severity_overrides: dict[str, Severity] | None = None,
+    extra_rules: Sequence[str] | None = None,
+    required_values: dict[str, bool] | None = None,
 ) -> FileVerdict:
     """Read one file and judge it. Never raises: a crash becomes a failed check."""
     path = str(path)
@@ -221,6 +349,8 @@ def verify_file(
                         check_dim_values=not has_dim_text_rule,
                     )
                 )
+                if required_values:
+                    _apply_required_values(verdict, drawing, delivery_mode, required_values)
         elif kind == "pdf":
             outcome = pdf_parser.parse(path)
             verdict.checks.extend(outcome.checks)
@@ -254,6 +384,17 @@ def verify_file(
             verdict.rules.extend(
                 run_profile(drawing, profile, severity_overrides=severity_overrides)
             )
+            if extra_rules:
+                existing = {r.rule_id for r in verdict.rules}
+                verdict.rules.extend(
+                    _run_extra_rules(
+                        drawing,
+                        profile,
+                        existing,
+                        extra_rules,
+                        severity_overrides=severity_overrides,
+                    )
+                )
     except Exception:
         verdict.crashed = traceback.format_exc(limit=2).strip().splitlines()[-1]
 
@@ -276,6 +417,7 @@ class Summary:
     abstained: bool = False
     baselined: list[dict] = field(default_factory=list)
     baseline_issues: list[dict] = field(default_factory=list)
+    spec_issues: list[dict] = field(default_factory=list)
 
 
 def summarize(
@@ -287,6 +429,8 @@ def summarize(
     strict_waivers: bool = False,
     baseline: Baseline | None = None,
     baseline_error: str | None = None,
+    spec: DeliverySpec | None = None,
+    spec_error: str | None = None,
     rule_profile: str | None = None,
     severity_overrides: dict[str, Severity] | None = None,
     today: date | None = None,
@@ -308,16 +452,39 @@ def summarize(
     checked_verdicts = [v for v in verdicts if v.kind != "other"]
     active_verdicts = checked_verdicts if checked_verdicts else list(verdicts)
 
+    merged_required: list[str] = []
+    for k in required:
+        if k not in merged_required:
+            merged_required.append(k)
+    if spec is not None and spec_error is None:
+        for k in spec.required_kinds:
+            if k not in merged_required:
+                merged_required.append(k)
+
     present = {v.kind for v in checked_verdicts}
-    missing = [kind for kind in required if kind not in present]
+    missing = [kind for kind in merged_required if kind not in present]
 
     blocked_items: list[dict] = []
     waived: list[dict] = []
     waiver_issues: list[dict] = []
     baselined: list[dict] = []
     baseline_issues: list[dict] = []
+    spec_issues: list[dict] = []
     matched_indices: set[int] = set()
     expired_reported: set[int] = set()
+
+    if spec_error is not None:
+        spec_issues.append(
+            {
+                "id": "spec.config",
+                "code": "E_SPEC_CONFIG",
+                "severity": Severity.BLOCKED.value,
+                "detail": spec_error,
+            }
+        )
+        blocked_items.append(
+            {"path": "", "id": "spec.config", "detail": spec_error}
+        )
 
     if waiver_error is not None:
         waiver_issues.append(
@@ -474,6 +641,12 @@ def summarize(
             v.rules and all(not r.applicable for r in v.rules)
         ):
             abstained = True
+        if spec is not None and spec_error is None:
+            req_rules = spec.rules_for_kind(v.kind)
+            if req_rules:
+                by_rule = {r.rule_id: r for r in v.rules}
+                if any(rid not in by_rule or not by_rule[rid].applicable for rid in req_rules):
+                    abstained = True
 
         for r in v.rules:
             if not r.applicable or r.ok:
@@ -542,7 +715,7 @@ def summarize(
                     }
                 )
 
-    issue_list = waiver_issues + baseline_issues
+    issue_list = waiver_issues + baseline_issues + spec_issues
     issue_err_count = sum(
         1 for wi in issue_list if wi["severity"] == Severity.ERROR.value
     )
@@ -559,7 +732,7 @@ def summarize(
     total_blocked = len(blocked_items)
     crashed = [v for v in verdicts if v.crashed]
 
-    if waiver_error is not None or baseline_error is not None:
+    if waiver_error is not None or baseline_error is not None or spec_error is not None:
         verdict = Verdict.UNKNOWN
     elif failures or crashed:
         verdict = Verdict.FAIL
@@ -587,6 +760,7 @@ def summarize(
         abstained=abstained,
         baselined=baselined,
         baseline_issues=baseline_issues,
+        spec_issues=spec_issues,
     )
 
 
