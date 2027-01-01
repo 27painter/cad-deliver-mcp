@@ -101,6 +101,7 @@ src/cad_deliver/
 ├── taxonomy.py        # 七个图层角色、别名表、归一化
 ├── parsers/           # 唯一允许导入 CAD 库的一层
 │   ├── dxf.py         #   ezdxf → ParsedDrawing
+│   ├── dxf_fixer.py   #   安全的副本修复器（--apply-fixes，不动几何）
 │   └── dwg.py         #   DWG → DXF 转换（ODA / LibreDWG / 自定义命令模板）
 ├── geometry/          # 与制图标准无关的几何完整性检查
 │   ├── dxf_checks.py  #   标注、单位、图幅、线宽、字体、标注文字与几何是否一致
@@ -221,8 +222,12 @@ cad-deliver <目录|文件>... [--profile LEGACY_COMPAT|GB_T_TIER1|GEOMETRY_ONLY
                             [--config file.toml|'key = value'] [--isolated] \
                             [--baseline .cad-deliver-baseline.json] [--show-baselined] \
                             [--waivers file.toml] [--strict-waivers] [--show-suppressed] \
-                            [--format tty|json|sarif|junit|github] [--json] [--quiet]
+                            [--format tty|json|sarif|junit|github] [--json] [--quiet] \
+                            [--fix-dry-run | --apply-fixes [--fix-out-dir DIR]] \
+                            [--redact] [--new-from-rev REV] [--cache-dir DIR]
 ```
+
+* **修复计划、置信度、脱敏与 diff（1.7.0）：** 输出结构化安全修复计划（`--fix-dry-run`），仅修改副本并自动重跑核验（`--apply-fixes`），在报告中区分 `measured` / `inferred`（比例推断标为 `inferred`），脱敏绝对路径与用户名（`--redact`），仅验 git 变更文件（`--new-from-rev`），以及可选的 SHA-256 单文件缓存（`--cache-dir`）。
 
 * **扩展能力（1.6.0）：** 通过 `cad_deliver.rules` entry point 或 `--rules-dir` 加载外部规则，通过 `--spec` 声明交付需求，通过 `--attestation` 输出未签名的 in-toto Statement v1 声明（`signature: null`，可选通过 `--sign` 调用外部 `cosign`）。详见 [docs/extensibility.md](docs/extensibility.md)。
 
@@ -305,6 +310,7 @@ python tests/test_rules.py
 * `tests/test_server.py` —— 端到端 `stage → verify → commit`、SHA-256 篡改拒绝、同名冲突拒绝
 * `tests/test_verdict_aggregation.py` —— 弃权传播（`UNKNOWN`）、未知类型阻断及重名拒绝（CLI 与 MCP）
 * `tests/test_cr_batches.py` —— 损坏 PDF 阻断、多路径暂存、TTL 清理、GBK/UTF-8 编码告警、`dim_text` 去重、单次 STEP 遍历、多页 PDF 与目标路径白名单
+* `tests/test_f_batch.py` —— `--fix-dry-run`、仅改副本的 `--apply-fixes`、`confidence: "inferred"`、`--redact`、`--new-from-rev` 与 `--cache-dir`
 * `tests/test_external_rules.py` —— entry point 与 `--rules-dir` 外部规则加载、自定义 profile、未知规则 fail-closed 与插件分层约束
 * `tests/test_spec.py` —— `--spec` 交付需求驱动、缺项/缺值 FAIL、弃权 UNKNOWN 及 MCP 哈希锁定/防篡改
 * `tests/test_attestation.py` —— in-toto Statement v1 subject SHA-256 校验、DSSE 往返与 MCP 审计资源附带
@@ -330,15 +336,16 @@ python tests/test_rules.py
 
 ## 版本
 
-### 1.6.0
+### 1.7.0
 
-新增外部规则插件入口（`cad_deliver.rules` entry point、`--rules-dir`、自定义 `[profiles]`）、
-声明式交付需求（`--spec` 与 MCP `deliver_stage(..., spec=...)` 哈希锁定）以及 in-toto Statement v1
-声明（`--attestation`、DSSE 辅助函数、MCP `deliver://audit/{id}` 附带，默认 `signature: null`，
-可选通过 `--sign` 调用外部 `cosign`）。详见 [docs/extensibility.md](docs/extensibility.md)。
+新增结构化安全修复计划（`--fix-dry-run` 与基于副本的 `--apply-fixes`、`parsers/dxf_fixer.py`）、
+`confidence: "measured" | "inferred"` 维度（比例推断标为 `inferred`）、`--redact` 脱敏输出、
+`--new-from-rev` git diff 增量检查与可选 `--cache-dir` SHA-256 缓存。
 
 <details>
 <summary>更早版本</summary>
+
+- **1.6.0** — 新增外部规则插件入口（`cad_deliver.rules` entry point、`--rules-dir`、自定义 `[profiles]`）、声明式交付需求（`--spec` 与 MCP `deliver_stage(..., spec=...)`）与 in-toto Statement v1 声明（`--attestation`、DSSE 辅助函数、MCP 审计资源附带，默认未签名）。详见 [docs/extensibility.md](docs/extensibility.md)。
 
 - **1.5.0** — 新增 TOML 配置向上发现（`cad-deliver.toml`、`pyproject.toml [tool.cad-deliver]`、用户配置、内联 `--config`、`--isolated` 及按 code 的 `severity` 覆盖）与基于内容指纹的历史基线（`cad-deliver baseline`、`--baseline`、`--show-baselined`、`W_BASELINE_STALE`、`ruleset_digest`）。详见 [docs/baseline.md](docs/baseline.md)。
 

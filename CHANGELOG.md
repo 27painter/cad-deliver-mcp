@@ -9,6 +9,16 @@ Version `1.0.0` is the first release where every number quoted in the README can
 be reproduced from a file committed to this repository. Earlier releases could
 not make that claim, which is the whole point of the project.
 
+## [1.7.0] — 2027-01-01
+
+### Added
+
+- **Structured fix plans & safe copy-only fixer (`cad_deliver/models.py`, `cad_deliver/rules/base.py`, `cad_deliver/parsers/dxf_fixer.py`):** Added `fix_plan` (`set_var`, `move_entity`, `set_attrib`) to `drawing.units`, `E_DIM_ON_WRONG_LAYER`, and `E_TITLE_BLOCK_BLANK`. Added `collect_fix_plans()`, `--fix-dry-run` (JSON plan output without touching files), and `--apply-fixes` / `--fix-out-dir` (edits **copies only**, never geometry, and automatically re-verifies).
+- **Confidence dimension (`cad_deliver/rules/base.py`, `cad_deliver/rules/gb/dim_text.py`):** Added `confidence: "measured" | "inferred"` on `RuleResult` and a `confidence: {measured, inferred}` breakdown in `delivery.json`. Scaled-sheet inferences in `gb.dim_text` are marked `"inferred"` without changing verdict semantics.
+- **Report redaction (`--redact`):** Redacts absolute host paths, home directories, and usernames across `delivery.json` and stdout output (`redacted://<hash12>/<name>`, `<HOME>`, `<USER>`) for safe issue sharing.
+- **Git diff scoping & SHA-256 cache (`--new-from-rev`, `--cache-dir`):** Added `--new-from-rev <REV>` to inspect only changed/added/untracked files inside a git repository, and optional `--cache-dir <dir>` to cache single-file verdicts keyed by file SHA-256, profile, `ruleset_digest`, and package version.
+- **Tests (`tests/test_f_batch.py`):** Added 6 tests covering `--fix-dry-run`, `--apply-fixes` copy-only re-verification, `confidence: "inferred"`, `--redact`, `--new-from-rev`, and `--cache-dir`.
+
 ## [1.6.0] — 2027-01-01
 
 ### Added

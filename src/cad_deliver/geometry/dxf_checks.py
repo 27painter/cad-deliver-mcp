@@ -70,6 +70,7 @@ def check_drawing(
             insunits in (1, 4, 5, 6),
             f"$INSUNITS={insunits} ({_UNIT_NAMES.get(insunits, 'unknown')})",
             severity="error" if insunits == 0 else "warning",
+            fix_plan=[{"op": "set_var", "name": "$INSUNITS", "value": 4}] if insunits == 0 else [],
         )
     )
 

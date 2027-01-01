@@ -90,6 +90,7 @@ src/cad_deliver/
 ├── taxonomy.py        # Seven layer roles, aliases, and normalization
 ├── parsers/           # The ONLY layer allowed to import a CAD library
 │   ├── dxf.py         #   ezdxf → ParsedDrawing
+│   ├── dxf_fixer.py   #   Safe copy-only DXF fix applier (--apply-fixes)
 │   └── dwg.py         #   DWG → DXF conversion (ODA / LibreDWG / custom template)
 ├── geometry/          # Standard-agnostic geometric integrity checks
 │   ├── dxf_checks.py  #   Dimensions, units, sheets, lineweights, fonts, dim-text vs geometry
@@ -342,7 +343,7 @@ python scripts/render_dxf_png.py          # 65 PNGs into benchmarks/renders/
 python scripts/eval_autocad_dws.py        # .dws reach, baseline_dws.csv
 python benchmarks/eval_vlm.py             # needs VLM_BASE/VLM_KEY/VLM_MODEL
 python benchmarks/score_vlm.py            # reason-matching against the injected defect
-python -m pytest tests/ -q                # 144 tests (96 = v1.1.1 archival snapshot)
+python -m pytest tests/ -q                # 150 tests (96 = v1.1.1 archival snapshot)
 ```
 
 No exported DXF is post-processed by this project. What lands in `fixtures/` is what
@@ -358,8 +359,12 @@ cad-deliver <dir|file>... [--profile LEGACY_COMPAT|GB_T_TIER1|GEOMETRY_ONLY|<cus
                            [--config file.toml|'key = value'] [--isolated] \
                            [--baseline .cad-deliver-baseline.json] [--show-baselined] \
                            [--waivers file.toml] [--strict-waivers] [--show-suppressed] \
-                           [--format tty|json|sarif|junit|github] [--json] [--quiet]
+                           [--format tty|json|sarif|junit|github] [--json] [--quiet] \
+                           [--fix-dry-run | --apply-fixes [--fix-out-dir DIR]] \
+                           [--redact] [--new-from-rev REV] [--cache-dir DIR]
 ```
+
+* **Fix plans, confidence, redaction & diff (1.7.0):** Emit safe structured fix plans (`--fix-dry-run`), apply non-geometric fixes to copies and re-verify (`--apply-fixes`), distinguish `"inferred"` vs `"measured"` rule conclusions in `delivery.json`, redact paths/usernames (`--redact`), verify only git-changed files (`--new-from-rev`), and enable optional SHA-256 verdict caching (`--cache-dir`).
 
 * **Extensibility (1.6.0):** Load external rule plugins via `cad_deliver.rules` entry points or `--rules-dir`, declare delivery requirements with `--spec`, and emit unsigned in-toto Statement v1 attestations (`signature: null`) with `--attestation` (optional external `cosign` via `--sign`). See [docs/extensibility.md](docs/extensibility.md).
 
@@ -433,6 +438,7 @@ Individual test suites:
 * `tests/test_server.py` — End-to-end `stage → verify → commit`, SHA-256 tamper rejection, and collision refusal
 * `tests/test_verdict_aggregation.py` — Abstention propagation (`UNKNOWN`), unsupported files, and duplicate-filename refusal across CLI and MCP
 * `tests/test_cr_batches.py` — Corrupt PDF blocking, multi-path staging, TTL cleanup, GBK/UTF-8 mojibake warning, deduplicated `dim_text`, single-pass STEP, multi-page PDF, and target allowlist
+* `tests/test_f_batch.py` — `--fix-dry-run`, copy-only `--apply-fixes`, `confidence: "inferred"`, `--redact`, `--new-from-rev`, and `--cache-dir`
 * `tests/test_external_rules.py` — Entry-point & `--rules-dir` external rules, custom profiles, fail-closed unknown rules, and plugin layering checks
 * `tests/test_spec.py` — `--spec` delivery specs, missing kinds/values, abstention propagation, and MCP spec pinning/tamper rejection
 * `tests/test_attestation.py` — in-toto Statement v1 subject SHA-256 verification, DSSE envelope round-trip, and MCP audit attachment
@@ -458,15 +464,16 @@ The source code (`4,993` core LOC via `wc -l`), `96`-test suite (`2,814` test LO
 
 ## Versions
 
-### 1.6.0
+### 1.7.0
 
-Adds external rule plugins (`cad_deliver.rules` entry points, `--rules-dir`, custom `[profiles]`),
-declarative delivery specifications (`--spec` and MCP `deliver_stage(..., spec=...)` with SHA-256 pinning),
-and in-toto Statement v1 attestations (`--attestation`, DSSE helpers, MCP `deliver://audit/{id}` attachment,
-unsigned by default with optional external `cosign` via `--sign`). See [docs/extensibility.md](docs/extensibility.md).
+Adds safe structured fix plans (`--fix-dry-run` and copy-only `--apply-fixes` via `parsers/dxf_fixer.py`),
+`confidence: "measured" | "inferred"` reporting (scaled-sheet inferences marked `"inferred"`), `--redact`
+output sanitization, `--new-from-rev` git diff scoping, and optional `--cache-dir` SHA-256 verdict caching.
 
 <details>
 <summary>Earlier releases</summary>
+
+- **1.6.0** — Added external rule plugins (`cad_deliver.rules` entry points, `--rules-dir`, custom `[profiles]`), declarative delivery specs (`--spec` and MCP `deliver_stage(..., spec=...)`), and in-toto Statement v1 attestations (`--attestation`, DSSE helpers, MCP `deliver://audit/{id}` attachment, unsigned by default). See [docs/extensibility.md](docs/extensibility.md).
 
 - **1.5.0** — Added upward TOML configuration discovery (`cad-deliver.toml`, `pyproject.toml [tool.cad-deliver]`, user config, inline `--config`, `--isolated`, per-code `severity` overrides) and content-fingerprinted legacy baselines (`cad-deliver baseline`, `--baseline`, `--show-baselined`, `W_BASELINE_STALE`, `ruleset_digest`). See [docs/baseline.md](docs/baseline.md).
 

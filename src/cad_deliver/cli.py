@@ -24,8 +24,11 @@ which is exactly what that command meant before the rule layer existed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -46,7 +49,7 @@ from .baseline import (
 from .config import CONFIG_FILENAME, Config, ConfigError, resolve_config
 from .core import KIND_BY_EXT
 from .models import Severity, Verdict
-from .pipeline import summarize, verify_file
+from .pipeline import collect_fix_plans, summarize, verify_file
 from .report_formats import to_github, to_junit, to_sarif
 from .rules import (
     RulePluginError,
@@ -171,6 +174,7 @@ def build_report(
     spec_error: str | None = None,
     severity_overrides: dict[str, Severity] | None = None,
     today: date | None = None,
+    allow_empty: bool = False,
 ) -> dict:
     """Assemble the delivery.json shape dsh-sw-cad 2.2.0 produced, plus rules.
 
@@ -191,6 +195,7 @@ def build_report(
         rule_profile=rule_profile,
         severity_overrides=severity_overrides,
         today=today,
+        allow_empty=allow_empty,
     )
     checked_verdicts = [v for v in verdicts if v.kind != "other"]
 
@@ -200,6 +205,9 @@ def build_report(
             entry = result.as_dict()
             entry["file"] = os.path.basename(file_verdict.path)
             rules.append(entry)
+
+    inferred_count = sum(1 for r in rules if r.get("confidence") == "inferred")
+    measured_count = len(rules) - inferred_count
 
     if delivery_mode == "half":
         not_checked = [
@@ -227,6 +235,7 @@ def build_report(
         "missing": summary.missing,
         "not_checked": not_checked,
         "counts": summary.counts,
+        "confidence": {"measured": measured_count, "inferred": inferred_count},
         "blocked": summary.blocked,
         "waived": summary.waived,
         "waiver_issues": summary.waiver_issues,
@@ -253,6 +262,104 @@ def build_report(
 def _stdout(line: str = "") -> None:
     """Write directly to sys.stdout so importing server.py cannot redirect CLI output."""
     sys.stdout.write(f"{line}\n")
+
+
+def _redact_path(raw: str, base_dir: str, home_strs: list[str], user: str) -> str:
+    if not raw or raw == "inline":
+        return raw
+    base = Path(base_dir).resolve()
+    try:
+        rel = os.path.relpath(raw, str(base)).replace("\\", "/")
+    except ValueError:
+        rel = ""
+    if rel and not rel.startswith("..") and not re.match(r"^[A-Za-z]:", rel):
+        low = rel.lower()
+        if (not user or user.lower() not in low) and not any(h in low for h in home_strs):
+            return rel
+    h12 = hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:12]
+    name = os.path.basename(raw.rstrip("\\/")) or "item"
+    return f"redacted://{h12}/{name}"
+
+
+def _scrub_text(value: str, home_strs: list[str], user: str) -> str:
+    out = value
+    for h in home_strs:
+        if h:
+            out = re.sub(re.escape(h), "<HOME>", out, flags=re.IGNORECASE)
+    if user:
+        out = re.sub(re.escape(user), "<USER>", out, flags=re.IGNORECASE)
+    return out
+
+
+def _redact_obj(obj, base_dir: str, home_strs: list[str], user: str, key: str = ""):
+    if isinstance(obj, dict):
+        return {
+            k: _redact_obj(v, base_dir, home_strs, user, key=k)
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        if key == "targets":
+            return [
+                _redact_path(v, base_dir, home_strs, user) if isinstance(v, str) else v
+                for v in obj
+            ]
+        return [_redact_obj(v, base_dir, home_strs, user, key=key) for v in obj]
+    if isinstance(obj, str):
+        if key in ("path", "source", "file", "copy", "copy_dir") and (
+            "\\" in obj or obj.startswith("/") or re.match(r"^[A-Za-z]:", obj)
+        ):
+            return _redact_path(obj, base_dir, home_strs, user)
+        return _scrub_text(obj, home_strs, user)
+    return obj
+
+
+def _redact_report(data: dict, *, base_dir: str | None = None) -> dict:
+    """Strip absolute host paths, home directories, and usernames for safe sharing."""
+    base = base_dir or os.getcwd()
+    home = str(Path.home())
+    home_variants = sorted({home, home.replace("\\", "/"), home.replace("/", "\\")}, key=len, reverse=True)
+    user = (os.environ.get("USERNAME") or os.environ.get("USER") or "").strip()
+    return _redact_obj(data, base, [h.lower() for h in home_variants], user)
+
+
+def _git_changed_files(targets: list[str], rev: str) -> set[Path]:
+    first = Path(targets[0])
+    start = first.resolve() if first.is_dir() else first.resolve().parent
+    top = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=str(start),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if top.returncode != 0:
+        raise ValueError(f"not a git repository: {start}")
+    repo_root = Path(top.stdout.strip()).resolve()
+
+    diff = subprocess.run(
+        ["git", "diff", "--name-only", "--diff-filter=ACMR", rev],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if diff.returncode != 0:
+        raise ValueError(
+            f"git diff against {rev!r} failed: {diff.stderr.strip() or diff.stdout.strip()}"
+        )
+    untracked = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    changed: set[Path] = set()
+    for line in diff.stdout.splitlines() + untracked.stdout.splitlines():
+        rel = line.strip()
+        if rel:
+            changed.add((repo_root / rel).resolve())
+    return changed
 
 
 def _print_report(
@@ -667,6 +774,36 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also print baselined findings in tty output",
     )
+    parser.add_argument(
+        "--fix-dry-run",
+        action="store_true",
+        help="output structured safe fix_plan JSON without modifying any file",
+    )
+    parser.add_argument(
+        "--apply-fixes",
+        action="store_true",
+        help="apply safe non-geometric fix_plan ops to copies and re-verify",
+    )
+    parser.add_argument(
+        "--fix-out-dir",
+        default=None,
+        help="directory where fixed copies are written (used with --apply-fixes)",
+    )
+    parser.add_argument(
+        "--redact",
+        action="store_true",
+        help="redact absolute paths and usernames in reports for safe sharing",
+    )
+    parser.add_argument(
+        "--new-from-rev",
+        default=None,
+        help="inside a git repo, verify only files changed/added since REV",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        default=None,
+        help="directory for optional SHA-256 per-file verdict caching",
+    )
     parser.add_argument("--json", action="store_true", help="alias for --format json")
     parser.add_argument("--quiet", action="store_true", help="only the verdict line (tty format only)")
     args = parser.parse_args(raw_argv)
@@ -745,6 +882,16 @@ def main(argv: list[str] | None = None) -> int:
             exclude_paths.add(p)
 
     files = collect(args.targets, exclude_paths=exclude_paths)
+    allow_empty = False
+    if args.new_from_rev:
+        try:
+            changed = _git_changed_files(args.targets, args.new_from_rev)
+        except ValueError as exc:
+            sys.stderr.write(f"git diff error: {exc}\n")
+            return 2
+        files = [f for f in files if Path(f).resolve() in changed]
+        allow_empty = True
+
     verdicts = [
         verify_file(
             path,
@@ -753,6 +900,7 @@ def main(argv: list[str] | None = None) -> int:
             severity_overrides=severity_overrides,
             extra_rules=spec.rules_for_kind(classify(path) or "other") if spec else None,
             required_values=spec.values if (spec and spec.values) else None,
+            cache_dir=args.cache_dir,
         )
         for path in files
     ]
@@ -777,11 +925,71 @@ def main(argv: list[str] | None = None) -> int:
         spec=spec,
         spec_error=spec_error,
         severity_overrides=severity_overrides,
+        allow_empty=allow_empty,
     )
 
     out = args.out if os.path.isabs(args.out) else os.path.abspath(args.out)
+    fix_plans = collect_fix_plans(verdicts) if (args.fix_dry_run or args.apply_fixes) else []
+
+    if args.apply_fixes:
+        from .parsers.dxf_fixer import apply_fix_plan_to_copy
+
+        before_verdict = report["verdict"]
+        fix_dir = (
+            Path(args.fix_out_dir)
+            if args.fix_out_dir
+            else (Path(out).parent / "cad-deliver-fixed")
+        )
+        ops_by_file = {entry["file"]: entry["ops"] for entry in fix_plans}
+        applied_results: list[dict] = []
+        new_verdicts = []
+        for fv in verdicts:
+            ops = ops_by_file.get(fv.path)
+            if ops and fv.kind == "drawing" and fv.path.lower().endswith(".dxf"):
+                res = apply_fix_plan_to_copy(fv.path, ops, fix_dir)
+                applied_results.append(res)
+                new_verdicts.append(
+                    verify_file(
+                        res["copy"],
+                        rule_profile,
+                        delivery_mode=delivery_mode,
+                        severity_overrides=severity_overrides,
+                        extra_rules=spec.rules_for_kind("drawing") if spec else None,
+                        required_values=spec.values if (spec and spec.values) else None,
+                    )
+                )
+            else:
+                new_verdicts.append(fv)
+        verdicts = new_verdicts
+        report = build_report(
+            verdicts,
+            profile_value=profile_value,
+            rule_profile=rule_profile,
+            delivery_mode=delivery_mode,
+            targets=args.targets,
+            required=required,
+            waivers=waivers,
+            waiver_error=waiver_error,
+            strict_waivers=strict_waivers,
+            baseline=baseline,
+            baseline_error=baseline_error,
+            spec=spec,
+            spec_error=spec_error,
+            severity_overrides=severity_overrides,
+            allow_empty=allow_empty,
+        )
+        report["fix_applied"] = {
+            "copy_dir": str(fix_dir.resolve()),
+            "before_verdict": before_verdict,
+            "after_verdict": report["verdict"],
+            "files": applied_results,
+        }
+
     report["_out"] = out
     payload = {k: v for k, v in report.items() if k != "_out"}
+    if args.redact:
+        payload = _redact_report(payload)
+        report = {**payload, "_out": _redact_path(out, os.getcwd(), [str(Path.home()).lower(), str(Path.home()).replace("\\", "/").lower()], (os.environ.get("USERNAME") or os.environ.get("USER") or "").strip())}
     with open(out, "w", encoding="utf-8", newline="\n") as handle:
         json.dump(payload, handle, indent=2, ensure_ascii=False)
         handle.write("\n")
@@ -795,6 +1003,13 @@ def main(argv: list[str] | None = None) -> int:
             except RuntimeError as exc:
                 sys.stderr.write(f"sign error: {exc}\n")
                 return 2
+
+    if args.fix_dry_run:
+        plan_payload = {"verdict": payload["verdict"], "plans": fix_plans}
+        if args.redact:
+            plan_payload = _redact_report(plan_payload)
+        _stdout(json.dumps(plan_payload, indent=2, ensure_ascii=False))
+        return EXIT_CODES[Verdict(report["verdict"].upper())]
 
     if output_format == "tty":
         _print_report(

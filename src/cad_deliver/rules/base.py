@@ -54,18 +54,24 @@ class RuleResult:
     # for — a three-view drawing has open edges by construction, so a closure rule
     # fires on 100% of them, forever, no matter how it is tuned.
     applicable: bool = True
+    confidence: Literal["measured", "inferred"] = "measured"
+    fix_plan: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
-        return {
+        data = {
             "rule": self.rule_id,
             "code": self.code,
             "ok": self.ok,
             "applicable": self.applicable,
             "severity": self.severity.value,
+            "confidence": self.confidence,
             "detail": self.detail,
             "evidence": [e.__dict__ for e in self.evidence],
             "fix": self.fix,
         }
+        if self.fix_plan:
+            data["fix_plan"] = list(self.fix_plan)
+        return data
 
 
 @dataclass

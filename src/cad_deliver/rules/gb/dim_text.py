@@ -93,6 +93,7 @@ class DimTextRule(BaseStandardRule):
                         Evidence("count", "dimensions", str(analysis.scaled_count)),
                     ],
                     applicable=False,
+                    confidence="inferred",
                 )
             ]
 

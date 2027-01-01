@@ -61,9 +61,18 @@ class Check:
     ok: bool
     detail: str
     severity: str = Severity.ERROR.value
+    fix_plan: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
-        return {"id": self.ident, "ok": self.ok, "detail": self.detail, "severity": self.severity}
+        data = {
+            "id": self.ident,
+            "ok": self.ok,
+            "detail": self.detail,
+            "severity": self.severity,
+        }
+        if self.fix_plan:
+            data["fix_plan"] = list(self.fix_plan)
+        return data
 
 
 # ---------------------------------------------------------------- parsed facts

@@ -257,17 +257,33 @@ class LayerTaxonomyRule(BaseStandardRule):
     ) -> list[RuleResult]:
         """A dimension belongs on a dimension layer, not on 0 and not on the outline."""
         misplaced: Counter[str] = Counter()
+        misplaced_handles: list[str] = []
         for dim in drawing.dimensions:
             layer = dim.layer or "0"
             if layer in ZERO_LAYERS:
                 misplaced[layer] += 1
+                if dim.handle:
+                    misplaced_handles.append(dim.handle)
                 continue
             role = classify(layer).role
             if role is not LayerRole.DIMENSION:
                 misplaced[f"{layer} ({role.value})"] += 1
+                if dim.handle:
+                    misplaced_handles.append(dim.handle)
 
         if not misplaced:
             return []
+
+        dim_layers = [
+            layer.name
+            for layer in drawing.layers
+            if not is_structural(layer.name) and classify(layer.name).role is LayerRole.DIMENSION
+        ]
+        target_layer = dim_layers[0] if dim_layers else "标注"
+        fix_plan = [
+            {"op": "move_entity", "handle": h, "layer": target_layer}
+            for h in misplaced_handles
+        ]
 
         total = sum(misplaced.values())
         code = Code.DIM_ON_WRONG_LAYER.value
@@ -287,6 +303,7 @@ class LayerTaxonomyRule(BaseStandardRule):
                     Evidence("name", "layers", detail),
                 ],
                 fix="move these DIMENSION entities to the 标注/DIM layer",
+                fix_plan=fix_plan,
             )
         ]
 

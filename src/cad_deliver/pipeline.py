@@ -16,6 +16,8 @@ because the caller stops looking at "PASS".
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import traceback
 from collections import Counter
@@ -24,6 +26,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from . import __version__
 from .baseline import Baseline, baseline_match_key, finding_fingerprint
 from .core import CRITICAL_RULES, FIX_HINTS, KIND_BY_EXT, MIN_BYTES, sha256
 from .geometry import dxf_checks, model_checks, pdf_checks, review_checks, step_checks, topology
@@ -301,6 +304,121 @@ def _run_extra_rules(
     return out
 
 
+def collect_fix_plans(verdicts: Sequence[FileVerdict]) -> list[dict]:
+    """Collect deduplicated structured safe fix operations per file."""
+    plans: list[dict] = []
+    for v in verdicts:
+        raw_ops: list[dict] = []
+        for chk in v.checks:
+            if not chk.ok and chk.fix_plan:
+                raw_ops.extend(chk.fix_plan)
+        for rule in v.rules:
+            if rule.applicable and not rule.ok and rule.fix_plan:
+                raw_ops.extend(rule.fix_plan)
+        if not raw_ops:
+            continue
+        seen: set[str] = set()
+        unique_ops: list[dict] = []
+        for op in raw_ops:
+            key = json.dumps(op, sort_keys=True, ensure_ascii=False)
+            if key not in seen:
+                seen.add(key)
+                unique_ops.append(dict(op))
+        plans.append({"file": v.path, "ops": unique_ops})
+    return plans
+
+
+def _cache_key(
+    *,
+    file_sha256: str,
+    profile: str,
+    delivery_mode: str,
+    severity_overrides: dict[str, Severity] | None,
+    extra_rules: Sequence[str] | None,
+    required_values: dict[str, bool] | None,
+) -> str:
+    try:
+        rs_digest = ruleset_digest(profile, severity_overrides=severity_overrides)
+    except KeyError:
+        rs_digest = profile
+    payload = {
+        "version": __version__,
+        "file_sha256": file_sha256,
+        "profile": profile,
+        "delivery_mode": delivery_mode,
+        "ruleset_digest": rs_digest,
+        "extra_rules": sorted(extra_rules or ()),
+        "required_values": {k: v for k, v in sorted((required_values or {}).items()) if v},
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _load_cached_verdict(cache_path: Path, abs_path: str) -> FileVerdict | None:
+    if not cache_path.is_file():
+        return None
+    try:
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+        checks = [
+            Check(
+                ident=c["id"],
+                ok=bool(c["ok"]),
+                detail=c.get("detail", ""),
+                severity=c.get("severity", Severity.ERROR.value),
+                fix_plan=list(c.get("fix_plan") or []),
+            )
+            for c in data.get("checks", [])
+        ]
+        rules = [
+            RuleResult(
+                rule_id=r["rule"],
+                code=r["code"],
+                ok=bool(r["ok"]),
+                severity=Severity(r.get("severity", Severity.ERROR.value)),
+                detail=r.get("detail", ""),
+                evidence=[
+                    Evidence(ev["kind"], ev["label"], ev["value"])
+                    for ev in r.get("evidence", [])
+                ],
+                fix=r.get("fix"),
+                applicable=bool(r.get("applicable", True)),
+                confidence=r.get("confidence", "measured"),
+                fix_plan=list(r.get("fix_plan") or []),
+            )
+            for r in data.get("rules", [])
+        ]
+        return FileVerdict(
+            path=abs_path,
+            kind=data["kind"],
+            bytes=int(data["bytes"]),
+            sha256=data["sha256"],
+            checks=checks,
+            rules=rules,
+            crashed=data.get("crashed"),
+        )
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def _save_cached_verdict(cache_path: Path, verdict: FileVerdict) -> None:
+    if verdict.crashed or not verdict.sha256:
+        return
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "kind": verdict.kind,
+            "bytes": verdict.bytes,
+            "sha256": verdict.sha256,
+            "checks": [c.as_dict() for c in verdict.checks],
+            "rules": [r.as_dict() for r in verdict.rules],
+            "crashed": verdict.crashed,
+        }
+        cache_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def verify_file(
     path: str | os.PathLike,
     profile: str = DEFAULT_PROFILE,
@@ -308,16 +426,33 @@ def verify_file(
     severity_overrides: dict[str, Severity] | None = None,
     extra_rules: Sequence[str] | None = None,
     required_values: dict[str, bool] | None = None,
+    cache_dir: str | os.PathLike | None = None,
 ) -> FileVerdict:
     """Read one file and judge it. Never raises: a crash becomes a failed check."""
     path = str(path)
     kind = classify(path) or "other"
-    verdict = FileVerdict(path=os.path.abspath(path), kind=kind, bytes=0, sha256="")
+    abs_path = os.path.abspath(path)
+    verdict = FileVerdict(path=abs_path, kind=kind, bytes=0, sha256="")
 
     try:
         size = os.path.getsize(path)
         verdict.bytes = size
         verdict.sha256 = sha256(path)
+
+        cache_path: Path | None = None
+        if cache_dir is not None:
+            ckey = _cache_key(
+                file_sha256=verdict.sha256,
+                profile=profile,
+                delivery_mode=delivery_mode,
+                severity_overrides=severity_overrides,
+                extra_rules=extra_rules,
+                required_values=required_values,
+            )
+            cache_path = Path(cache_dir) / f"{ckey}.json"
+            cached = _load_cached_verdict(cache_path, abs_path)
+            if cached is not None:
+                return cached
 
         if kind == "other":
             verdict.checks.append(
@@ -328,6 +463,8 @@ def verify_file(
                     severity=Severity.BLOCKED.value,
                 )
             )
+            if cache_path is not None:
+                _save_cached_verdict(cache_path, verdict)
             return verdict
 
         minimum = MIN_BYTES.get(kind, 1)
@@ -395,6 +532,8 @@ def verify_file(
                         severity_overrides=severity_overrides,
                     )
                 )
+        if cache_path is not None:
+            _save_cached_verdict(cache_path, verdict)
     except Exception:
         verdict.crashed = traceback.format_exc(limit=2).strip().splitlines()[-1]
 
