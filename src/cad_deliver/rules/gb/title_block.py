@@ -181,7 +181,6 @@ class TitleBlockRule(BaseStandardRule):
         found: dict[str, str] = {}
         blank: list[str] = []
         missing: list[str] = []
-        fix_plan: list[dict] = []
 
         for label, aliases in REQUIRED_FIELDS.items():
             item = best.attribute(*aliases)
@@ -189,14 +188,8 @@ class TitleBlockRule(BaseStandardRule):
                 missing.append(label)
             elif item.is_blank:
                 blank.append(label)
-                fix_plan.append(
-                    {
-                        "op": "set_attrib",
-                        "block": best.name,
-                        "tag": item.tag,
-                        "value": "TBD",
-                    }
-                )
+                # Never fabricate placeholder values such as "TBD" in fix_plan:
+                # filling a real 图名/图号/比例 requires a human or authoritative BOM.
             else:
                 found[label] = item.value.strip()
 
@@ -231,7 +224,6 @@ class TitleBlockRule(BaseStandardRule):
                     if not ok
                     else None
                 ),
-                fix_plan=fix_plan if not ok else [],
             )
         )
         return results

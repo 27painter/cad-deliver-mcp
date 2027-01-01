@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import inspect
 import json
+from pathlib import Path
 
 from collections.abc import Sequence
 
@@ -70,6 +72,93 @@ PROFILES: dict[str, list[str]] = {
 
 DEFAULT_PROFILE = "GB_T_TIER1"
 _BUILTIN_PROFILES: dict[str, list[str]] = {k: list(v) for k, v in PROFILES.items()}
+
+TOOL_CODES: dict[str, dict[str, str]] = {
+    "NOT_APPLICABLE": {
+        "severity": "blocked",
+        "summary": "Rule precondition did not hold, so the rule abstained instead of passing.",
+        "fix": "Supply a complete export satisfying the rule precondition (e.g. paper-space sheet format).",
+        "source": "builtin",
+    },
+    "E_RULE_CRASHED": {
+        "severity": "blocked",
+        "summary": "A standard rule raised an unexpected exception during verification.",
+        "fix": "Report the rule defect or fix the plugin; do not treat the delivery as passed.",
+        "source": "builtin",
+    },
+    "E_FILE_CRASHED": {
+        "severity": "error",
+        "summary": "An unexpected exception occurred while reading or verifying a file.",
+        "fix": "Confirm the file exists, is readable and uncorrupted, and retry verification.",
+        "source": "builtin",
+    },
+    "E_WAIVER_CONFIG": {
+        "severity": "blocked",
+        "summary": "Waivers TOML file could not be read or failed schema validation.",
+        "fix": "Fix the waivers file syntax, dates, reasons, and code/rule names and verify again.",
+        "source": "builtin",
+    },
+    "waiver.config": {
+        "severity": "blocked",
+        "summary": "Check ID emitted when the waivers configuration is invalid (UNKNOWN).",
+        "fix": "Fix the waivers file syntax, dates, reasons, and code/rule names and verify again.",
+        "source": "builtin",
+    },
+    "E_WAIVER_EXPIRED": {
+        "severity": "error",
+        "summary": "A matching waiver has passed its expiration date; the finding is restored as an error.",
+        "fix": "Fix the underlying defect, renew the waiver with a justified future date, or remove it.",
+        "source": "builtin",
+    },
+    "W_WAIVER_STALE": {
+        "severity": "warning",
+        "summary": "A configured waiver matched no finding during the run (error under --strict-waivers).",
+        "fix": "Remove the stale waiver or confirm it is still required.",
+        "source": "builtin",
+    },
+    "E_BASELINE_CONFIG": {
+        "severity": "blocked",
+        "summary": "Baseline JSON file could not be read or failed schema validation.",
+        "fix": "Fix or regenerate the baseline file with 'cad-deliver baseline' and verify again.",
+        "source": "builtin",
+    },
+    "baseline.config": {
+        "severity": "blocked",
+        "summary": "Check ID emitted when the baseline configuration is invalid (UNKNOWN).",
+        "fix": "Fix or regenerate the baseline file with 'cad-deliver baseline' and verify again.",
+        "source": "builtin",
+    },
+    "W_BASELINE_STALE": {
+        "severity": "warning",
+        "summary": "The baseline rule_profile or ruleset_digest does not match the current run.",
+        "fix": "Regenerate the baseline with 'cad-deliver baseline' for the active profile and ruleset.",
+        "source": "builtin",
+    },
+    "E_SPEC_CONFIG": {
+        "severity": "blocked",
+        "summary": "Delivery spec TOML/JSON file could not be read or failed validation.",
+        "fix": "Fix the delivery spec file and verify again.",
+        "source": "builtin",
+    },
+    "spec.config": {
+        "severity": "blocked",
+        "summary": "Check ID emitted when the delivery specification is invalid (UNKNOWN).",
+        "fix": "Fix the delivery spec file and verify again.",
+        "source": "builtin",
+    },
+    "delivery.missing": {
+        "severity": "error",
+        "summary": "One or more artefact kinds required by --require or --spec were absent.",
+        "fix": "Include the missing artefact kind(s) in the delivery target.",
+        "source": "builtin",
+    },
+    "delivery.empty": {
+        "severity": "error",
+        "summary": "No files were found in the supplied target(s); an empty delivery is never a pass.",
+        "fix": "Supply at least one supported CAD artefact.",
+        "source": "builtin",
+    },
+}
 
 
 def register_profile(name: str, rule_ids: Sequence[str]) -> None:
@@ -164,14 +253,31 @@ def ruleset_digest(
     rule_meta = []
     for rid in rule_ids:
         cls = registered.get(rid)
-        rule_meta.append(
-            {
-                "rule_id": rid,
-                "codes": list(cls.codes) if cls else [],
-                "thresholds": cls.thresholds if cls else "",
-                "version_added": cls.version_added if cls else "",
-            }
-        )
+        entry = {
+            "rule_id": rid,
+            "codes": list(cls.codes) if cls else [],
+            "thresholds": cls.thresholds if cls else "",
+            "version_added": cls.version_added if cls else "",
+        }
+        if cls is not None and getattr(cls, "source", "builtin") != "builtin":
+            src_hash = getattr(cls, "_source_sha256", "")
+            if not src_hash:
+                src_file = getattr(cls, "_source_file", None)
+                if not src_file:
+                    try:
+                        src_file = inspect.getsourcefile(cls)
+                    except TypeError:
+                        src_file = None
+                try:
+                    if src_file and Path(src_file).is_file():
+                        src_hash = hashlib.sha256(Path(src_file).read_bytes()).hexdigest()
+                    else:
+                        src_hash = hashlib.sha256(inspect.getsource(cls).encode("utf-8")).hexdigest()
+                except (OSError, TypeError):
+                    src_hash = ""
+            if src_hash:
+                entry["source_sha256"] = src_hash
+        rule_meta.append(entry)
     payload = {
         "profile": profile,
         "rule_ids": rule_ids,
@@ -277,12 +383,16 @@ def registry_snapshot() -> list[dict]:
 
 
 def rules_catalog() -> dict:
-    """Full machine-readable catalog of standard rules and built-in checks."""
+    """Full machine-readable catalog of standard rules, built-in checks, and tool codes."""
     return {
         "rules": registry_snapshot(),
         "checks": [
             {"id": check_id, "fix": hint, "source": "builtin"}
             for check_id, hint in sorted(FIX_HINTS.items())
+        ],
+        "tool_codes": [
+            {"id": code, **meta}
+            for code, meta in sorted(TOOL_CODES.items())
         ],
     }
 
@@ -339,15 +449,27 @@ def explain_identifier(ident: str) -> dict | None:
                 "source": "builtin",
             }
 
+    # 4. Match synthetic / tool-level codes (exact, then case-insensitive)
+    for code, meta in sorted(TOOL_CODES.items()):
+        if code == target or code.lower() == target_lower:
+            return {
+                "kind": "tool_code",
+                "id": code,
+                "severity": meta["severity"],
+                "summary": meta["summary"],
+                "fix": meta["fix"],
+                "source": meta["source"],
+            }
+
     return None
 
 
 def suggest_identifiers(ident: str, limit: int = 5) -> list[str]:
-    """Return close rule IDs, machine codes, or check IDs for a mistyped query."""
+    """Return close rule IDs, machine codes, check IDs, or tool codes for a mistyped query."""
     query = ident.strip()
     if not query:
         return []
-    candidates = sorted(set(all_rules()) | ALL_CODES | set(FIX_HINTS))
+    candidates = sorted(set(all_rules()) | ALL_CODES | set(FIX_HINTS) | set(TOOL_CODES))
     by_lower = {c.lower(): c for c in candidates}
     q_lower = query.lower()
 
@@ -460,6 +582,21 @@ def render_rules_markdown() -> str:
     )
     for chk in checks:
         lines.append(f"| `{chk['id']}` | {chk['fix']} | `{chk['source']}` |")
+
+    tool_codes = catalog["tool_codes"]
+    lines.extend(
+        [
+            "",
+            "## Synthetic & Tool Codes",
+            "",
+            "| Code | Severity | Summary | Fix Hint |",
+            "| :--- | :--- | :--- | :--- |",
+        ]
+    )
+    for tc in tool_codes:
+        lines.append(
+            f"| `{tc['id']}` | `{tc['severity']}` | {tc['summary']} | {tc['fix']} |"
+        )
 
     lines.append("")
     return "\n".join(lines)

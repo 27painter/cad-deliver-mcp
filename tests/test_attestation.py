@@ -94,7 +94,7 @@ def test_attestation_subject_hash_and_tamper_detection():
         assert stmt["_type"] == IN_TOTO_STATEMENT_TYPE
         assert stmt["predicateType"] == PREDICATE_TYPE
         assert stmt["predicate"]["verdict"] == "pass"
-        assert stmt["predicate"]["signature"] is None
+        assert "signature" not in stmt["predicate"]
         assert stmt["predicate"]["ruleset_digest"]
         assert stmt["subject"][0]["digest"]["sha256"] == sha256(dxf)
 
@@ -142,8 +142,29 @@ def test_mcp_audit_resource_includes_attestation():
         assert att["_type"] == IN_TOTO_STATEMENT_TYPE
         assert att["predicateType"] == PREDICATE_TYPE
         assert att["predicate"]["verdict"] == "pass"
-        assert att["predicate"]["signature"] is None
+        assert "signature" not in att["predicate"]
         assert att["subject"][0]["digest"]["sha256"] == sha256(dxf)
+
+
+def test_redact_preserves_redacted_subject_uri():
+    from cad_deliver.attestation import build_statement
+
+    rep = {
+        "verdict": "pass",
+        "profile": "GB_T_TIER1",
+        "rule_profile": "GB_T_TIER1",
+        "counts": {"files": 1, "failures": 0, "warnings": 0, "blocked": 0},
+        "files": [
+            {
+                "path": "redacted://0123456789ab/part.dxf",
+                "sha256": "0" * 64,
+                "checks": [],
+            }
+        ],
+        "rules": [],
+    }
+    stmt = build_statement(rep)
+    assert stmt["subject"][0]["name"] == "redacted://0123456789ab/part.dxf"
 
 
 def main() -> int:

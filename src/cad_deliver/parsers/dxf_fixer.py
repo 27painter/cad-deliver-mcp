@@ -26,15 +26,36 @@ def apply_fix_plan_to_copy(
     source_path: str | os.PathLike,
     ops: list[dict],
     dest_dir: str | os.PathLike,
+    *,
+    rel_path: str | os.PathLike | None = None,
+    overwrite: bool = False,
 ) -> dict:
-    """Copy `source_path` into `dest_dir`, apply safe ops to the copy, and save."""
+    """Copy `source_path` into `dest_dir`, apply safe ops to the copy, and save.
+
+    When `rel_path` is provided, subdirectories are preserved under `dest_dir` so
+    same-named files in different folders do not overwrite each other. Existing
+    destination files are never silently overwritten unless `overwrite=True`.
+    """
     src = Path(source_path).resolve()
     dst_root = Path(dest_dir).resolve()
     dst_root.mkdir(parents=True, exist_ok=True)
-    if dst_root == src.parent:
+    if rel_path is not None:
+        rel = Path(rel_path)
+        if rel.is_absolute():
+            raise ValueError(f"rel_path must be relative, got {rel_path!r}")
+        copy_path = (dst_root / rel).resolve()
+        if not copy_path.is_relative_to(dst_root):
+            raise ValueError(f"rel_path escapes dest_dir: {rel_path!r}")
+        copy_path.parent.mkdir(parents=True, exist_ok=True)
+    elif dst_root == src.parent:
         copy_path = dst_root / f"{src.stem}.fixed{src.suffix}"
     else:
         copy_path = dst_root / src.name
+
+    if copy_path.exists() and not overwrite:
+        raise FileExistsError(
+            f"refusing to overwrite existing fixed copy {copy_path}; pass overwrite=True to replace"
+        )
 
     shutil.copy2(src, copy_path)
     doc = ezdxf.readfile(str(copy_path))

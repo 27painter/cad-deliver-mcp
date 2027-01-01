@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+import hashlib
 import importlib.metadata
 import importlib.util
 import os
@@ -237,9 +238,11 @@ def load_rules_from_dir(rules_dir: str | os.PathLike) -> list[str]:
         if py_file.name.startswith("_"):
             continue
         try:
-            text = py_file.read_text(encoding="utf-8")
-        except OSError as exc:
+            raw_bytes = py_file.read_bytes()
+            text = raw_bytes.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
             raise RulePluginError(f"cannot read external rule file {py_file}: {exc}") from exc
+        src_sha256 = hashlib.sha256(raw_bytes).hexdigest()
 
         if _FORBIDDEN_PLUGIN_IMPORTS.search(text):
             raise RulePluginError(
@@ -272,6 +275,8 @@ def load_rules_from_dir(rules_dir: str | os.PathLike) -> list[str]:
                 f"external rule file {py_file} defines no BaseStandardRule subclass"
             )
         for cls in classes:
+            cls._source_sha256 = src_sha256
+            cls._source_file = str(py_file.resolve())
             loaded_ids.append(validate_and_register_external_rule(cls, source="external"))
     return loaded_ids
 

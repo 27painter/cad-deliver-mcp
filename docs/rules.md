@@ -172,3 +172,22 @@ from the CLI, or read the `deliver://rules` MCP resource for the same data.
 | `step.bbox` | the exported points have no extent; the part may have been scaled or empty | `builtin` |
 | `step.entities` | the export carries almost no geometry; re-export the solid | `builtin` |
 | `step.schema` | re-export as AP214 or AP242 | `builtin` |
+
+## Synthetic & Tool Codes
+
+| Code | Severity | Summary | Fix Hint |
+| :--- | :--- | :--- | :--- |
+| `E_BASELINE_CONFIG` | `blocked` | Baseline JSON file could not be read or failed schema validation. | Fix or regenerate the baseline file with 'cad-deliver baseline' and verify again. |
+| `E_FILE_CRASHED` | `error` | An unexpected exception occurred while reading or verifying a file. | Confirm the file exists, is readable and uncorrupted, and retry verification. |
+| `E_RULE_CRASHED` | `blocked` | A standard rule raised an unexpected exception during verification. | Report the rule defect or fix the plugin; do not treat the delivery as passed. |
+| `E_SPEC_CONFIG` | `blocked` | Delivery spec TOML/JSON file could not be read or failed validation. | Fix the delivery spec file and verify again. |
+| `E_WAIVER_CONFIG` | `blocked` | Waivers TOML file could not be read or failed schema validation. | Fix the waivers file syntax, dates, reasons, and code/rule names and verify again. |
+| `E_WAIVER_EXPIRED` | `error` | A matching waiver has passed its expiration date; the finding is restored as an error. | Fix the underlying defect, renew the waiver with a justified future date, or remove it. |
+| `NOT_APPLICABLE` | `blocked` | Rule precondition did not hold, so the rule abstained instead of passing. | Supply a complete export satisfying the rule precondition (e.g. paper-space sheet format). |
+| `W_BASELINE_STALE` | `warning` | The baseline rule_profile or ruleset_digest does not match the current run. | Regenerate the baseline with 'cad-deliver baseline' for the active profile and ruleset. |
+| `W_WAIVER_STALE` | `warning` | A configured waiver matched no finding during the run (error under --strict-waivers). | Remove the stale waiver or confirm it is still required. |
+| `baseline.config` | `blocked` | Check ID emitted when the baseline configuration is invalid (UNKNOWN). | Fix or regenerate the baseline file with 'cad-deliver baseline' and verify again. |
+| `delivery.empty` | `error` | No files were found in the supplied target(s); an empty delivery is never a pass. | Supply at least one supported CAD artefact. |
+| `delivery.missing` | `error` | One or more artefact kinds required by --require or --spec were absent. | Include the missing artefact kind(s) in the delivery target. |
+| `spec.config` | `blocked` | Check ID emitted when the delivery specification is invalid (UNKNOWN). | Fix the delivery spec file and verify again. |
+| `waiver.config` | `blocked` | Check ID emitted when the waivers configuration is invalid (UNKNOWN). | Fix the waivers file syntax, dates, reasons, and code/rule names and verify again. |

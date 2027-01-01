@@ -1,8 +1,12 @@
 """in-toto Statement v1 attestations and optional DSSE / cosign signing.
 
-Generates a verifiable envelope binding each delivered file's SHA-256 digest to
+Generates a verifiable statement binding each delivered file's SHA-256 digest to
 the verdict, rule profile, tool version, ruleset digest, and findings summary.
-Without `--sign`, statements are emitted unsigned (`predicate.signature = null`).
+Without `--sign`, statements are emitted unsigned (no signature field is embedded
+in `predicate`). Passing `--sign` invokes external `cosign sign-blob` to write a
+detached `<statement>.sig.bundle` alongside the statement (verify with
+`cosign verify-blob --bundle <statement>.sig.bundle <statement>`). Programmatic
+callers can also wrap statements in DSSE envelopes via `wrap_dsse()`.
 
 This module must never import CAD libraries, `parsers/`, or `pipeline`.
 """
@@ -31,6 +35,8 @@ DSSE_PAYLOAD_TYPE = "application/vnd.in-toto+json"
 def _rel_or_name(path: str, base_dir: str | os.PathLike | None = None) -> str:
     if not path:
         return ""
+    if path.startswith("redacted://"):
+        return path
     try:
         rel = os.path.relpath(path, str(base_dir) if base_dir is not None else os.getcwd())
         return rel.replace("\\", "/")
@@ -105,7 +111,6 @@ def build_statement(
         "findings": _summarize_findings(flat_checks, report.get("rules", [])),
         "waived": list(report.get("waived") or []),
         "baselined": list(report.get("baselined") or []),
-        "signature": None,
     }
     if report.get("spec") is not None:
         predicate["spec"] = report["spec"]
@@ -147,7 +152,6 @@ def build_statement_from_record(record: dict) -> dict:
         ),
         "waived": list(record.get("waived") or []),
         "baselined": [],
-        "signature": None,
     }
     if record.get("spec_sha256"):
         predicate["spec"] = {
@@ -260,7 +264,11 @@ def save_statement(statement: dict, path: str | os.PathLike) -> Path:
 def sign_statement_with_cosign(
     statement_path: Path, *, key_path: str | None = None
 ) -> Path:
-    """Sign a statement using external `cosign` if installed (optional extra)."""
+    """Sign a statement as a detached bundle using external `cosign sign-blob`.
+
+    Produces `<statement_path>.sig.bundle` without mutating the statement JSON.
+    Verify with `cosign verify-blob --bundle <bundle> <statement_path>`.
+    """
     cosign = shutil.which("cosign")
     if not cosign:
         raise RuntimeError(

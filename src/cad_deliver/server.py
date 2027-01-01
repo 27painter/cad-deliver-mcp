@@ -58,7 +58,13 @@ from typing import Any  # noqa: E402
 
 from .attestation import build_statement_from_record  # noqa: E402
 from .baseline import DEFAULT_BASELINE_FILENAME  # noqa: E402
-from .config import CONFIG_FILENAME  # noqa: E402
+from .config import (  # noqa: E402
+    CONFIG_FILENAME,
+    Config,
+    ConfigError,
+    default_user_config_path,
+    load_config_file,
+)
 from .models import StageState, Verdict  # noqa: E402
 from .pipeline import classify, summarize, verify_file  # noqa: E402
 from .rules import DEFAULT_PROFILE, available_profiles, rules_catalog  # noqa: E402
@@ -108,6 +114,18 @@ def _split_input_paths(paths: str | list[str]) -> list[str]:
     return list(paths)
 
 
+def _load_user_config() -> Config | None:
+    """Load only the trusted user-level config (never project configs from target dirs)."""
+    path = default_user_config_path()
+    if not path.is_file():
+        return None
+    try:
+        return load_config_file(path)
+    except ConfigError as exc:
+        log.warning("ignoring invalid user config %s: %s", path, exc)
+        return None
+
+
 def _expand(paths: str | list[str], exclude_root: Path | None = None) -> list[str]:
     """Accept one file, several files, a comma/semicolon list, or a folder."""
     items = _split_input_paths(paths)
@@ -134,7 +152,8 @@ def _expand(paths: str | list[str], exclude_root: Path | None = None) -> list[st
     resolved_exclude = exclude_root.resolve() if exclude_root is not None else None
     filtered: list[str] = []
     for p in out:
-        if ".deliver-staging" in p.replace("\\", "/"):
+        parts = Path(p).parts
+        if ".deliver-staging" in parts or "cad-deliver-fixed" in parts:
             continue
         if resolved_exclude is not None and Path(p).resolve().is_relative_to(resolved_exclude):
             continue
@@ -142,12 +161,18 @@ def _expand(paths: str | list[str], exclude_root: Path | None = None) -> list[st
     return filtered
 
 
-def _check_allowed_target(target: Path) -> dict[str, Any] | None:
-    """Enforce CAD_DELIVER_ALLOWED_TARGETS (; separated) when configured."""
+def _check_allowed_target(
+    target: Path, *, fallback_allowed: list[str] | None = None
+) -> dict[str, Any] | None:
+    """Enforce CAD_DELIVER_ALLOWED_TARGETS (or user-config allowed_targets) when configured."""
     raw = os.environ.get("CAD_DELIVER_ALLOWED_TARGETS", "").strip()
-    if not raw:
+    if raw:
+        entries = [entry.strip() for entry in raw.split(";") if entry.strip()]
+    elif fallback_allowed:
+        entries = [entry.strip() for entry in fallback_allowed if entry.strip()]
+    else:
         return None
-    roots = [Path(entry.strip()).resolve() for entry in raw.split(";") if entry.strip()]
+    roots = [Path(entry).resolve() for entry in entries]
     if not roots:
         return None
     resolved = target.resolve()
@@ -189,7 +214,12 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             "the MCP SDK is not installed; install it with: pip install 'cad-deliver-mcp[mcp]'"
         ) from exc
 
-    store = store or StagingStore(os.environ.get("CAD_DELIVER_STAGING"))
+    user_cfg = _load_user_config()
+    staging_root = os.environ.get("CAD_DELIVER_STAGING") or (
+        user_cfg.staging_dir if user_cfg else None
+    )
+    allowed_targets_fallback = user_cfg.allowed_targets if user_cfg else None
+    store = store or StagingStore(staging_root)
     expired = store.expire_old()
     if expired:
         log.info("expired %d stale staging record(s) past TTL", len(expired))
@@ -201,6 +231,7 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         profile: str = DEFAULT_PROFILE,
         waivers: str | None = None,
         spec: str | dict | None = None,
+        auto_waivers: bool = False,
     ) -> dict[str, Any]:
         """Copy files into a staging area and record their SHA-256.
 
@@ -208,10 +239,11 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
         of paths. `profile` chooses the standard rule set used later by
         deliver_verify: GB_T_TIER1 (default), ISO_216_TIER1, or LEGACY_COMPAT
         (no standard rules, file checks only). `waivers` optionally pins a TOML
-        waivers file by path and SHA-256 (when omitted, a
-        `.cad-deliver-waivers.toml` alongside `paths` is auto-discovered).
-        `spec` optionally accepts a delivery spec file path or inline JSON
-        object/string and pins its SHA-256.
+        waivers file by path and SHA-256. Auto-discovery of
+        `.cad-deliver-waivers.toml` is **off** by default on MCP so an inspected
+        directory cannot silently supply its own waivers; pass `auto_waivers=True`
+        to opt in. `spec` optionally accepts a delivery spec file path or inline
+        JSON object/string and pins its SHA-256.
         Nothing is judged here — this only records what is being delivered.
         """
         loaded_spec: DeliverySpec | None = None
@@ -261,7 +293,7 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
                     "reason": f"spec waivers file not found: {loaded_spec.waivers}",
                 }
             resolved_waivers = candidate.resolve()
-        else:
+        elif auto_waivers:
             resolved_waivers = discover_waivers(input_items)
 
         try:
@@ -566,7 +598,9 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
             }
 
         target = Path(target_dir)
-        target_err = _check_allowed_target(target)
+        target_err = _check_allowed_target(
+            target, fallback_allowed=allowed_targets_fallback
+        )
         if target_err is not None:
             return target_err
         try:
@@ -683,7 +717,10 @@ def create_server(store: StagingStore | None = None) -> "FastMCP":
 
 def main(argv: list[str] | None = None) -> int:
     """Run the stdio server. Diagnostics go to stderr; stdout is the protocol."""
-    store_root = os.environ.get("CAD_DELIVER_STAGING")
+    user_cfg = _load_user_config()
+    store_root = os.environ.get("CAD_DELIVER_STAGING") or (
+        user_cfg.staging_dir if user_cfg else None
+    )
     log.info("starting %s (staging root: %s)", SERVER_NAME, store_root or "<temp>")
     server = create_server(StagingStore(store_root))
     try:

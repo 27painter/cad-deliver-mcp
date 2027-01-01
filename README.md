@@ -364,9 +364,9 @@ cad-deliver <dir|file>... [--profile LEGACY_COMPAT|GB_T_TIER1|GEOMETRY_ONLY|<cus
                            [--redact] [--new-from-rev REV] [--cache-dir DIR]
 ```
 
-* **Fix plans, confidence, redaction & diff (1.7.0):** Emit safe structured fix plans (`--fix-dry-run`), apply non-geometric fixes to copies and re-verify (`--apply-fixes`), distinguish `"inferred"` vs `"measured"` rule conclusions in `delivery.json`, redact paths/usernames (`--redact`), verify only git-changed files (`--new-from-rev`), and enable optional SHA-256 verdict caching (`--cache-dir`).
+* **Fix plans, confidence, redaction & diff (1.7.0 / 1.7.1):** Emit safe structured fix plans (`--fix-dry-run`), apply non-geometric fixes to subdirectory-preserving copies and re-verify under `fix_applied` while keeping top-level verdict/exit code bound to the originals (`--apply-fixes`, never fabricating `"TBD"` title-block values), distinguish `"inferred"` vs `"measured"` rule conclusions in `delivery.json`, redact paths/usernames (`--redact`), verify only git-changed files (`--new-from-rev`; empty diffs record `diff_filter` and append a `not_checked` note instead of silently passing), and enable optional SHA-256 verdict caching (`--cache-dir`, including external rule source hashes).
 
-* **Extensibility (1.6.0):** Load external rule plugins via `cad_deliver.rules` entry points or `--rules-dir`, declare delivery requirements with `--spec`, and emit unsigned in-toto Statement v1 attestations (`signature: null`) with `--attestation` (optional external `cosign` via `--sign`). See [docs/extensibility.md](docs/extensibility.md).
+* **Extensibility (1.6.0):** Load external rule plugins via `cad_deliver.rules` entry points or `--rules-dir`, declare delivery requirements with `--spec`, and emit unsigned in-toto Statement v1 attestations (no embedded `signature` field) with `--attestation` (optional external `cosign sign-blob` detached `.sig.bundle` via `--sign`). See [docs/extensibility.md](docs/extensibility.md).
 
 * **Config & baseline:** `cad-deliver.toml` or `pyproject.toml [tool.cad-deliver]` is discovered upward from the target directory (precedence: CLI > inline `--config` > explicit `--config` file > project > user > defaults; pass `--isolated` to disable discovery). Capture legacy debt with `cad-deliver baseline <dir|file>... --out .cad-deliver-baseline.json` and pass `--baseline` to enforce only new failures. See [docs/baseline.md](docs/baseline.md).
 
@@ -464,14 +464,21 @@ The source code (`4,993` core LOC via `wc -l`), `96`-test suite (`2,814` test LO
 
 ## Versions
 
-### 1.7.0
+### 1.7.1
 
-Adds safe structured fix plans (`--fix-dry-run` and copy-only `--apply-fixes` via `parsers/dxf_fixer.py`),
-`confidence: "measured" | "inferred"` reporting (scaled-sheet inferences marked `"inferred"`), `--redact`
-output sanitization, `--new-from-rev` git diff scoping, and optional `--cache-dir` SHA-256 verdict caching.
+Fixes all P1/P2/P3 findings from the 1.7.0 review: cross-directory duplicate-basename isolation in
+`report_formats`, `baseline`, and `dxf_fixer`; removes `"TBD"` title-block fabrication and binds
+`--apply-fixes` top-level verdict/exit code to original targets; surfaces `crashed` files as
+`E_FILE_CRASHED` across all formats; records empty `--new-from-rev` diffs in `diff_filter`/`not_checked`;
+fixes expired-waiver double counting; adds `TOOL_CODES` to `rules`/`explain`/`docs/rules.md`; removes
+unused `predicate.signature` in attestations; wires user-config fallback and `auto_waivers=False` on MCP;
+hashes external rule source bytes into `ruleset_digest()`; emits JUnit `<system-err>` for mixed
+FAIL+UNKNOWN files; and uses specific abstained `rule_id`s in SARIF/GitHub.
 
 <details>
 <summary>Earlier releases</summary>
+
+- **1.7.0** — Added safe structured fix plans (`--fix-dry-run` and copy-only `--apply-fixes` via `parsers/dxf_fixer.py`), `confidence: "measured" | "inferred"` reporting, `--redact` output sanitization, `--new-from-rev` git diff scoping, and optional `--cache-dir` SHA-256 verdict caching.
 
 - **1.6.0** — Added external rule plugins (`cad_deliver.rules` entry points, `--rules-dir`, custom `[profiles]`), declarative delivery specs (`--spec` and MCP `deliver_stage(..., spec=...)`), and in-toto Statement v1 attestations (`--attestation`, DSSE helpers, MCP `deliver://audit/{id}` attachment, unsigned by default). See [docs/extensibility.md](docs/extensibility.md).
 

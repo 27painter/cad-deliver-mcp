@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -118,7 +119,8 @@ def collect(targets: list[str], *, exclude_paths: set[Path] | None = None) -> li
     excluded = {p.resolve() for p in (exclude_paths or set())}
     for target in targets:
         if os.path.isdir(target):
-            for root, _dirs, names in os.walk(target):
+            for root, dirs, names in os.walk(target):
+                dirs[:] = [d for d in dirs if d != "cad-deliver-fixed"]
                 for name in names:
                     if name.lower() in skip_names:
                         continue
@@ -175,6 +177,8 @@ def build_report(
     severity_overrides: dict[str, Severity] | None = None,
     today: date | None = None,
     allow_empty: bool = False,
+    diff_filter: dict | None = None,
+    extra_not_checked: list[str] | None = None,
 ) -> dict:
     """Assemble the delivery.json shape dsh-sw-cad 2.2.0 produced, plus rules.
 
@@ -204,6 +208,7 @@ def build_report(
         for result in file_verdict.rules:
             entry = result.as_dict()
             entry["file"] = os.path.basename(file_verdict.path)
+            entry["path"] = file_verdict.path
             rules.append(entry)
 
     inferred_count = sum(1 for r in rules if r.get("confidence") == "inferred")
@@ -223,6 +228,8 @@ def build_report(
             "零件可加工性",
             "标准取值是否在表内（half 模式才核对）",
         ]
+    if extra_not_checked:
+        not_checked.extend(extra_not_checked)
 
     payload: dict = {
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -249,11 +256,14 @@ def build_report(
                 "kind": v.kind,
                 "bytes": v.bytes,
                 "sha256": v.sha256,
+                "crashed": v.crashed,
                 "checks": [] if (v.kind == "other" and checked_verdicts) else [c.as_dict() for c in v.checks],
             }
             for v in verdicts
         ],
     }
+    if diff_filter is not None:
+        payload["diff_filter"] = diff_filter
     if spec is not None:
         payload["spec"] = {"source": spec.source, "sha256": spec.sha256}
     return payload
@@ -373,18 +383,49 @@ def _print_report(
     if quiet:
         pass
     else:
+        waived_keys: Counter[tuple[str, str, str]] = Counter(
+            (e.get("path") or e.get("file") or "", e.get("code") or "", e.get("detail") or "")
+            for e in report.get("waived", [])
+        )
+        baselined_keys: Counter[tuple[str, str, str]] = Counter(
+            (e.get("path") or e.get("file") or "", e.get("code") or "", e.get("detail") or "")
+            for e in report.get("baselined", [])
+        )
         has_checked = any(v.kind != "other" for v in verdicts)
         for file_verdict in verdicts:
             if file_verdict.kind == "other" and has_checked:
                 continue
             _stdout(f"{file_verdict.kind:<8} {os.path.basename(file_verdict.path)}  {file_verdict.bytes} B")
+            if file_verdict.crashed:
+                _stdout(f"  FAIL {'E_FILE_CRASHED':<22} {file_verdict.crashed}")
             for check in file_verdict.checks:
                 mark = "ok  "
                 if not check.ok:
-                    mark = {"warning": "warn", "blocked": "BLOCK"}.get(check.severity, "FAIL")
+                    key = (file_verdict.path, check.ident, check.detail)
+                    if check.severity == Severity.ERROR.value and waived_keys[key] > 0:
+                        waived_keys[key] -= 1
+                        mark = "waiv"
+                    elif check.severity == Severity.ERROR.value and baselined_keys[key] > 0:
+                        baselined_keys[key] -= 1
+                        mark = "base"
+                    else:
+                        mark = {"warning": "warn", "blocked": "BLOCK"}.get(check.severity, "FAIL")
                 _stdout(f"  {mark} {check.ident:<22} {check.detail}")
             for result in file_verdict.rules:
-                mark = "ok  " if result.ok else result.severity.value.upper()
+                if result.ok:
+                    mark = "ok  "
+                else:
+                    key = (file_verdict.path, result.code, result.detail)
+                    if result.applicable and result.severity is Severity.ERROR and waived_keys[key] > 0:
+                        waived_keys[key] -= 1
+                        mark = "waiv"
+                    elif result.applicable and result.severity is Severity.ERROR and baselined_keys[key] > 0:
+                        baselined_keys[key] -= 1
+                        mark = "base"
+                    else:
+                        mark = {"warning": "warn", "blocked": "BLOCK"}.get(
+                            result.severity.value, "FAIL"
+                        )
                 _stdout(f"  {mark} {result.code:<22} {result.detail}")
 
         if report["missing"]:
@@ -444,6 +485,9 @@ def _print_report(
         f"{counts['warnings']} warning(s), {counts['blocked']} not checked"
         f"{waived_part}{baselined_part})  -> {report['_out']}"
     )
+    diff_filter = report.get("diff_filter")
+    if diff_filter and diff_filter.get("changed_files") == 0:
+        _stdout(f"note: no files changed since {diff_filter.get('rev')}; nothing was verified")
     if report["verdict"] == "unknown":
         if counts["blocked"]:
             if any(entry.get("id") == "waiver.config" for entry in report.get("blocked", [])):
@@ -585,6 +629,8 @@ def _cmd_explain(argv: list[str]) -> int:
                 cdoc = (info.get("code_docs") or {}).get(code, {})
                 _stdout(f"    {code:<24} {cdoc.get('summary', '')}")
     else:
+        if info.get("severity"):
+            _stdout(f"  severity: {info['severity']}")
         if info.get("summary"):
             _stdout(f"  summary:  {info['summary']}")
         if info.get("fix"):
@@ -883,6 +929,8 @@ def main(argv: list[str] | None = None) -> int:
 
     files = collect(args.targets, exclude_paths=exclude_paths)
     allow_empty = False
+    diff_filter: dict | None = None
+    extra_not_checked: list[str] = []
     if args.new_from_rev:
         try:
             changed = _git_changed_files(args.targets, args.new_from_rev)
@@ -891,6 +939,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         files = [f for f in files if Path(f).resolve() in changed]
         allow_empty = True
+        diff_filter = {"rev": args.new_from_rev, "changed_files": len(files)}
+        if not files:
+            extra_not_checked.append(
+                f"no files changed since {args.new_from_rev}; nothing was verified"
+            )
 
     verdicts = [
         verify_file(
@@ -926,6 +979,8 @@ def main(argv: list[str] | None = None) -> int:
         spec_error=spec_error,
         severity_overrides=severity_overrides,
         allow_empty=allow_empty,
+        diff_filter=diff_filter,
+        extra_not_checked=extra_not_checked or None,
     )
 
     out = args.out if os.path.isabs(args.out) else os.path.abspath(args.out)
@@ -940,15 +995,32 @@ def main(argv: list[str] | None = None) -> int:
             if args.fix_out_dir
             else (Path(out).parent / "cad-deliver-fixed")
         )
+        target_roots = [
+            Path(t).resolve() for t in args.targets if os.path.isdir(t)
+        ]
+
+        def _rel_for_fix(file_path: str) -> str:
+            fp = Path(file_path).resolve()
+            for root in target_roots:
+                if fp.is_relative_to(root):
+                    return fp.relative_to(root).as_posix()
+            return fp.name
+
         ops_by_file = {entry["file"]: entry["ops"] for entry in fix_plans}
         applied_results: list[dict] = []
-        new_verdicts = []
+        after_verdicts = []
         for fv in verdicts:
             ops = ops_by_file.get(fv.path)
             if ops and fv.kind == "drawing" and fv.path.lower().endswith(".dxf"):
-                res = apply_fix_plan_to_copy(fv.path, ops, fix_dir)
+                try:
+                    res = apply_fix_plan_to_copy(
+                        fv.path, ops, fix_dir, rel_path=_rel_for_fix(fv.path)
+                    )
+                except (FileExistsError, ValueError) as exc:
+                    sys.stderr.write(f"fix error: {exc}\n")
+                    return 2
                 applied_results.append(res)
-                new_verdicts.append(
+                after_verdicts.append(
                     verify_file(
                         res["copy"],
                         rule_profile,
@@ -959,10 +1031,10 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
             else:
-                new_verdicts.append(fv)
-        verdicts = new_verdicts
-        report = build_report(
-            verdicts,
+                after_verdicts.append(fv)
+
+        after_report = build_report(
+            after_verdicts,
             profile_value=profile_value,
             rule_profile=rule_profile,
             delivery_mode=delivery_mode,
@@ -977,11 +1049,16 @@ def main(argv: list[str] | None = None) -> int:
             spec_error=spec_error,
             severity_overrides=severity_overrides,
             allow_empty=allow_empty,
+            diff_filter=diff_filter,
+            extra_not_checked=extra_not_checked or None,
         )
+        # Keep the top-level report, verdict, and exit code bound to the original
+        # targets; fixed copies are reported separately under fix_applied.
         report["fix_applied"] = {
             "copy_dir": str(fix_dir.resolve()),
             "before_verdict": before_verdict,
-            "after_verdict": report["verdict"],
+            "after_verdict": after_report["verdict"],
+            "after_counts": after_report["counts"],
             "files": applied_results,
         }
 

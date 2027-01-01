@@ -246,15 +246,17 @@ def test_waiver_expired_fails_with_e_waiver_expired():
         assert code == 1
         assert rep["verdict"] == "fail"
         assert rep["counts"]["waived"] == 0
-        assert rep["counts"]["failures"] >= 2
+        assert rep["counts"]["failures"] == 1
         assert any(wi["code"] == "E_WAIVER_EXPIRED" for wi in rep["waiver_issues"])
 
-        # JUnit also reports failure
+        # JUnit emits one failing testcase for the finding and one for E_WAIVER_EXPIRED
         _, j_out = _run_cli(
             [str(dxf), "--profile", "GB_T_TIER1", "--waivers", str(waiver_file), "--out", str(out_json), "--format", "junit"]
         )
         root_el = ET.fromstring(j_out)
-        assert int(root_el.attrib["failures"]) >= 2
+        assert int(root_el.attrib["failures"]) == 2
+        tc_names = {tc.attrib["name"] for tc in root_el.findall("testcase")}
+        assert "E_WAIVER_EXPIRED" in tc_names
 
         store = StagingStore(base / "staging")
         server = create_server(store)
@@ -507,17 +509,27 @@ def test_waiver_auto_discovery_and_mcp_tamper_detection():
 
         # CLI auto-discovers .cad-deliver-waivers.toml and skips it as an artefact
         out_json = base / "delivery.json"
-        code, _ = _run_cli([str(work), "--profile", "GB_T_TIER1", "--out", str(out_json)])
+        code, tty_out = _run_cli([str(work), "--profile", "GB_T_TIER1", "--out", str(out_json)])
         rep = json.loads(out_json.read_text(encoding="utf-8"))
         assert code == 0
         assert rep["verdict"] == "pass"
         assert rep["counts"]["files"] == 1
         assert rep["counts"]["waived"] == 1
+        assert "  waiv E_TITLE_BLOCK_BLANK" in tty_out
 
-        # MCP auto-discovers, skips it from unsupported, and catches post-verify edits
+        # MCP does NOT auto-discover waivers unless auto_waivers=True is passed
         store = StagingStore(base / "staging")
         server = create_server(store)
-        staged = _call(server, "deliver_stage", {"paths": str(work), "profile": "GB_T_TIER1"})
+        staged_default = _call(server, "deliver_stage", {"paths": str(work), "profile": "GB_T_TIER1"})
+        assert staged_default["ok"] is True
+        assert "waivers" not in staged_default
+
+        # Opting in via auto_waivers=True pins it and catches post-verify edits
+        staged = _call(
+            server,
+            "deliver_stage",
+            {"paths": str(work), "profile": "GB_T_TIER1", "auto_waivers": True},
+        )
         assert staged["ok"] is True
         assert staged["unsupported"] == []
         assert staged["waivers"]["path"] == str(waiver_file.resolve())

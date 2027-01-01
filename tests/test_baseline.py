@@ -239,6 +239,57 @@ def test_config_and_baseline_files_ignored_by_collect():
         assert rep["counts"]["files"] == 1
 
 
+def test_baseline_duplicate_basenames_across_subdirs():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        dir_a = base / "a"
+        dir_b = base / "b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+        _build_dxf(dir_a / "part.dxf", blank_title=True)
+        bl_path = base / "bl.json"
+
+        rc_gen, _, _ = _run_cli(
+            ["baseline", str(dir_a), "--isolated", "--profile", "GB_T_TIER1", "--out", str(bl_path)]
+        )
+        assert rc_gen == 0
+        bl_data = json.loads(bl_path.read_text(encoding="utf-8"))
+        assert bl_data["entries"][0]["relpath"]
+
+        # Create a second part.dxf in b/ with the same blank title; it MUST fail.
+        _build_dxf(dir_b / "part.dxf", blank_title=True)
+        out = base / "delivery.json"
+        rc, tty_out, _ = _run_cli(
+            [str(base), "--isolated", "--profile", "GB_T_TIER1", "--baseline", str(bl_path), "--out", str(out)]
+        )
+        rep = json.loads(out.read_text(encoding="utf-8"))
+        assert rc == 1
+        assert rep["counts"]["baselined"] == 1
+        assert rep["counts"]["failures"] == 1
+        assert "a/part.dxf" in rep["baselined"][0]["path"].replace("\\", "/")
+        assert "  base E_TITLE_BLOCK_BLANK" in tty_out
+
+
+def test_baseline_legacy_entry_without_relpath_still_matches():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        dxf = base / "legacy.dxf"
+        _build_dxf(dxf, blank_title=True)
+        bl_path = base / "legacy_bl.json"
+        _run_cli(["baseline", str(dxf), "--isolated", "--profile", "GB_T_TIER1", "--out", str(bl_path)])
+        bl_data = json.loads(bl_path.read_text(encoding="utf-8"))
+        for entry in bl_data["entries"]:
+            entry.pop("relpath", None)
+        bl_path.write_text(json.dumps(bl_data), encoding="utf-8")
+
+        out = base / "out.json"
+        rc, _, _ = _run_cli(
+            [str(dxf), "--isolated", "--profile", "GB_T_TIER1", "--baseline", str(bl_path), "--out", str(out)]
+        )
+        rep = json.loads(out.read_text(encoding="utf-8"))
+        assert rc == 0 and rep["counts"]["baselined"] == 1
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

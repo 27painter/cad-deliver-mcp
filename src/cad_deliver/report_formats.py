@@ -97,7 +97,7 @@ def _extract_findings(report: dict) -> list[_Finding]:
 
     rules_by_path: dict[str, list[dict]] = {}
     for r in report.get("rules", []):
-        raw_file = r.get("file") or ""
+        raw_file = r.get("path") or r.get("file") or ""
         resolved = raw_file if raw_file in known_paths else by_basename.get(raw_file, raw_file)
         rules_by_path.setdefault(resolved, []).append(r)
 
@@ -110,6 +110,16 @@ def _extract_findings(report: dict) -> list[_Finding]:
     findings: list[_Finding] = []
     for f in active_files:
         file_path = f.get("path")
+        if f.get("crashed"):
+            findings.append(
+                _Finding(
+                    category="fail",
+                    code="E_FILE_CRASHED",
+                    detail=f"verification crashed: {f['crashed']}",
+                    file_path=file_path,
+                    fix="confirm the file exists, is readable, and retry",
+                )
+            )
         for check in f.get("checks", []):
             if check.get("ok"):
                 continue
@@ -163,7 +173,7 @@ def _extract_findings(report: dict) -> list[_Finding]:
                 findings.append(
                     _Finding(
                         category="unknown",
-                        code=r.get("code") or "NOT_APPLICABLE",
+                        code=rule_id or r.get("code") or "NOT_APPLICABLE",
                         detail=r.get("detail", ""),
                         file_path=file_path,
                         fix=r.get("fix"),
@@ -284,6 +294,8 @@ def _build_sarif_rules(report: dict, findings: list[_Finding]) -> list[dict]:
 
     # 1. Rule codes emitted in report["rules"]
     for r in report.get("rules", []):
+        if not r.get("applicable", True):
+            continue
         code = r.get("code") or r.get("rule") or "rule"
         rule_id = r.get("rule")
         meta = meta_by_rule.get(rule_id or "", {})
@@ -362,6 +374,11 @@ def _build_sarif_rules(report: dict, findings: list[_Finding]) -> list[dict]:
             "preconditions did not hold. UNKNOWN is not a pass.",
             True,
         ),
+        "E_FILE_CRASHED": (
+            "File verification crashed",
+            "An unexpected exception occurred while reading or verifying this file.",
+            False,
+        ),
         "delivery.missing": (
             "Required artefact kind missing",
             "One or more artefact kinds required by --require were absent from the delivery.",
@@ -415,6 +432,31 @@ def _build_sarif_rules(report: dict, findings: list[_Finding]) -> list[dict]:
                 help_text=finding.fix,
                 properties={"severity": "blocked" if (is_unknown or syn_unknown) else finding.category},
                 unknown_is_not_pass=is_unknown or syn_unknown,
+            )
+        elif finding.abstained and finding.code in meta_by_rule:
+            meta = meta_by_rule[finding.code]
+            gb_ref = meta.get("gb_ref")
+            props = {
+                "rule_id": finding.code,
+                "severity": "blocked",
+                "abstained": True,
+            }
+            if gb_ref is not None:
+                props["gb_ref"] = gb_ref
+            if meta.get("profiles") is not None:
+                props["profiles"] = list(meta["profiles"])
+            std_label = f" ({gb_ref})" if gb_ref else ""
+            ensure_rule(
+                finding.code,
+                short_desc=f"{finding.code} abstained (UNKNOWN)",
+                full_desc=(
+                    f"Standard rule {finding.code}{std_label} could not evaluate this artefact "
+                    "because its preconditions did not hold. UNKNOWN is not a pass."
+                ),
+                level="error",
+                help_text=finding.fix or meta.get("fix"),
+                properties=props,
+                unknown_is_not_pass=True,
             )
         else:
             ensure_rule(
@@ -610,6 +652,9 @@ def to_junit(report: dict, *, base_dir: str | None = None) -> str:
                 {"type": "FAIL", "message": _format_junit_line(fails[0])},
             )
             el.text = body
+            if unknowns:
+                sys_err = ET.SubElement(tc, "system-err")
+                sys_err.text = "\n".join(_format_junit_line(i) for i in unknowns)
         elif unknowns:
             errors += 1
             body = "\n".join(_format_junit_line(i) for i in unknowns)

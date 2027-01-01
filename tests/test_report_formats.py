@@ -182,7 +182,7 @@ def test_blocked_and_unknown_semantics():
         sw_part1 = ROOT / "benchmarks" / "fixtures" / "real_sw" / "part-001.dxf"
 
         for target, expected_rule_hint in (
-            (sw_part1, "NOT_APPLICABLE"),
+            (sw_part1, "gb.title_block"),
             (corrupt_dxf, "dxf.parsed"),
             (notes_txt, "file.kind"),
         ):
@@ -312,6 +312,110 @@ def test_missing_required_and_empty_dir_formats():
             assert any(
                 tc.attrib["name"].startswith(expected_code) for tc in root_el.findall("testcase")
             )
+
+
+def test_duplicate_basenames_across_subdirs_not_collided():
+    import ezdxf
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        dir_a = base / "a"
+        dir_b = base / "b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+
+        def _make_dxf(path: Path, *, blank_title: bool) -> None:
+            doc = ezdxf.new("R2018", setup=True)
+            doc.header["$INSUNITS"] = 4
+            doc.layers.add("粗实线", lineweight=50)
+            doc.layers.add("标注", lineweight=13)
+            doc.styles.add("GB", font="fangsong.ttf")
+            msp = doc.modelspace()
+            msp.add_lwpolyline([(0, 0), (100, 0), (100, 60), (0, 60)], close=True, dxfattribs={"layer": "粗实线"})
+            msp.add_linear_dim(base=(0, -12), p1=(0, 0), p2=(100, 0), dimstyle="Standard", dxfattribs={"layer": "标注"}).render()
+            blk = doc.blocks.new("TITLEBLOCK")
+            blk.add_attdef("图名", insert=(5, 5), dxfattribs={"height": 3.5, "style": "GB"})
+            blk.add_attdef("图号", insert=(5, 10), dxfattribs={"height": 3.5, "style": "GB"})
+            blk.add_attdef("比例", insert=(5, 15), dxfattribs={"height": 3.5, "style": "GB"})
+            sheet = doc.layouts.get("Layout1")
+            sheet.dxf.paper_width, sheet.dxf.paper_height = 420.0, 297.0
+            sheet.add_blockref("TITLEBLOCK", (10, 10)).add_auto_attribs(
+                {"图名": "" if blank_title else "盖板", "图号": "GB-100", "比例": "1:1"}
+            )
+            sheet.add_text("比例 1:1", dxfattribs={"height": 4, "style": "GB"}).set_placement((20, 20))
+            doc.saveas(path)
+
+        _make_dxf(dir_a / "part.dxf", blank_title=False)
+        _make_dxf(dir_b / "part.dxf", blank_title=True)
+
+        out = base / "delivery.json"
+        rc, sarif_out = _run_cli_capture(
+            [str(base), "--isolated", "--profile", "GB_T_TIER1", "--out", str(out), "--format", "sarif"]
+        )
+        assert rc == 1
+        sarif = json.loads(sarif_out)
+        _validate_sarif(sarif)
+        blank_hits = [r for r in sarif["runs"][0]["results"] if r["ruleId"] == "E_TITLE_BLOCK_BLANK"]
+        assert len(blank_hits) == 1
+        uri = blank_hits[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        assert "b/part.dxf" in uri and "a/part.dxf" not in uri
+
+
+def test_crashed_file_reported_in_all_formats():
+    fv = pipeline.FileVerdict(
+        path=str(ROOT / "nonexistent_crash.dxf"),
+        kind="drawing",
+        bytes=10,
+        sha256="0" * 64,
+        crashed="BoomError: exploded",
+    )
+    rep = cli.build_report([fv], "GB_T_TIER1", "GB_T_TIER1", "normal", [], [])
+    assert rep["verdict"] == "fail"
+    assert rep["counts"]["failures"] == 1
+    assert rep["files"][0]["crashed"] == "BoomError: exploded"
+
+    sarif = report_formats.to_sarif(rep)
+    _validate_sarif(sarif)
+    crash_res = [r for r in sarif["runs"][0]["results"] if r["ruleId"] == "E_FILE_CRASHED"]
+    assert len(crash_res) == 1 and crash_res[0]["level"] == "error"
+
+    gh = report_formats.to_github(rep)
+    assert "title=E_FILE_CRASHED" in gh and "BoomError: exploded" in gh
+
+    ju = ET.fromstring(report_formats.to_junit(rep))
+    assert ju.attrib["failures"] == "1"
+    assert "E_FILE_CRASHED" in (ju.find(".//failure").text or "")
+
+
+def test_junit_mixed_fail_and_unknown_emits_system_err():
+    rep = {
+        "verdict": "fail",
+        "profile": "GB_T_TIER1",
+        "rule_profile": "GB_T_TIER1",
+        "delivery_mode": "normal",
+        "counts": {"files": 1, "failures": 1, "warnings": 0, "blocked": 1},
+        "missing": [],
+        "rules": [],
+        "files": [
+            {
+                "path": str(ROOT / "mixed.dxf"),
+                "kind": "drawing",
+                "bytes": 100,
+                "sha256": "0" * 64,
+                "checks": [
+                    {"id": "drawing.units", "ok": False, "severity": "error", "detail": "unitless"},
+                    {"id": "dxf.parsed", "ok": False, "severity": "blocked", "detail": "partial read"},
+                ],
+            }
+        ],
+    }
+    ju = ET.fromstring(report_formats.to_junit(rep))
+    assert ju.attrib["failures"] == "1"
+    tc = ju.find("testcase")
+    assert tc is not None
+    assert tc.find("failure") is not None
+    sys_err = tc.find("system-err")
+    assert sys_err is not None and "UNKNOWN dxf.parsed" in (sys_err.text or "")
 
 
 def main() -> int:

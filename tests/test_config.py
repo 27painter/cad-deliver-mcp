@@ -259,6 +259,71 @@ def test_severity_override_escalates_warning_to_error():
         assert rep_e["counts"]["failures"] == 1
 
 
+def test_mcp_user_config_fallback_for_allowed_targets():
+    import asyncio
+    import inspect
+    from cad_deliver.server import create_server
+
+    def _call(server, name: str, arguments: dict) -> dict:
+        result = server.call_tool(name, arguments)
+        if inspect.isawaitable(result):
+            result = asyncio.run(result)
+        if isinstance(result, dict):
+            return result
+        if isinstance(result, tuple) and len(result) == 2:
+            content, structured = result
+            if isinstance(structured, dict):
+                return structured
+            result = content
+        if isinstance(result, (list, tuple)) and result:
+            text = getattr(result[0], "text", None)
+            if text:
+                return json.loads(text)
+        raise AssertionError(f"unexpected tool result: {result!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        allowed = base / "approved"
+        denied = base / "denied"
+        allowed.mkdir()
+        denied.mkdir()
+        staging = base / "user_staging"
+        user_cfg = base / "user.toml"
+        user_cfg.write_text(
+            f'staging_dir = {json.dumps(str(staging))}\n'
+            f'allowed_targets = [{json.dumps(str(allowed))}]\n',
+            encoding="utf-8",
+        )
+        dxf = ROOT / "benchmarks" / "fixtures" / "real" / "PART-001.DXF"
+
+        old_ucfg = os.environ.get("CAD_DELIVER_USER_CONFIG")
+        old_allowed = os.environ.pop("CAD_DELIVER_ALLOWED_TARGETS", None)
+        old_staging = os.environ.pop("CAD_DELIVER_STAGING", None)
+        os.environ["CAD_DELIVER_USER_CONFIG"] = str(user_cfg)
+        try:
+            server = create_server()
+            staged = _call(server, "deliver_stage", {"paths": str(dxf), "profile": "GB_T_TIER1"})
+            sid = staged["staging_id"]
+            assert (staging / sid).exists(), "expected MCP staging_dir fallback from user config"
+            verified = _call(server, "deliver_verify", {"staging_id": sid})
+            assert verified["ok"] is True
+
+            bad_commit = _call(server, "deliver_commit", {"staging_id": sid, "target_dir": str(denied)})
+            assert bad_commit["ok"] is False and bad_commit["code"] == "E_TARGET_NOT_ALLOWED"
+
+            ok_commit = _call(server, "deliver_commit", {"staging_id": sid, "target_dir": str(allowed)})
+            assert ok_commit["ok"] is True
+        finally:
+            if old_ucfg is None:
+                os.environ.pop("CAD_DELIVER_USER_CONFIG", None)
+            else:
+                os.environ["CAD_DELIVER_USER_CONFIG"] = old_ucfg
+            if old_allowed is not None:
+                os.environ["CAD_DELIVER_ALLOWED_TARGETS"] = old_allowed
+            if old_staging is not None:
+                os.environ["CAD_DELIVER_STAGING"] = old_staging
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

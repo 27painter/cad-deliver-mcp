@@ -38,6 +38,7 @@ class BaselineEntry:
     code: str
     rule: str | None
     fingerprint: str
+    relpath: str | None = None
 
 
 @dataclass
@@ -80,7 +81,10 @@ def finding_fingerprint(
 
 
 def baseline_match_key(file_path: str, code: str, fingerprint: str) -> tuple[str, str, str]:
-    return (os.path.basename(file_path).lower(), code, fingerprint)
+    norm = file_path.replace("\\", "/").lower()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return (norm, code, fingerprint)
 
 
 def _relpath(path: str, base_dir: str | None = None) -> str:
@@ -196,12 +200,17 @@ def load_baseline(path: str | os.PathLike) -> Baseline:
         rule = item.get("rule")
         if rule is not None and not isinstance(rule, str):
             raise BaselineError(f"baseline entry #{idx}: 'rule' must be a string or null")
+        relpath = item.get("relpath")
+        if relpath is not None and not isinstance(relpath, str):
+            raise BaselineError(f"baseline entry #{idx}: 'relpath' must be a string or null")
+        norm_rel = relpath.replace("\\", "/") if relpath else None
         entries.append(
             BaselineEntry(
                 file=item["file"],
                 code=item["code"],
                 rule=rule,
                 fingerprint=item["fingerprint"],
+                relpath=norm_rel,
             )
         )
 

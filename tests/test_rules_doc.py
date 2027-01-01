@@ -18,6 +18,7 @@ from cad_deliver import cli
 from cad_deliver.core import FIX_HINTS
 from cad_deliver.rules import (
     ALL_CODES,
+    TOOL_CODES,
     all_rules,
     explain_identifier,
     render_rules_markdown,
@@ -84,6 +85,14 @@ def test_every_code_and_rule_is_explainable():
     for check_id in sorted(FIX_HINTS):
         info = explain_identifier(check_id)
         assert info is not None and info["kind"] == "check" and info["fix"]
+
+    for tc_id in sorted(TOOL_CODES):
+        info = explain_identifier(tc_id)
+        assert info is not None and info["kind"] == "tool_code"
+        assert info["summary"] and info["fix"] and info["severity"]
+        rc, out, _ = _run_cli(["explain", tc_id, "--json"])
+        assert rc == 0, f"explain {tc_id} failed"
+        assert json.loads(out)["id"] == tc_id
 
 
 def test_rules_cli_json_and_tty_stable():

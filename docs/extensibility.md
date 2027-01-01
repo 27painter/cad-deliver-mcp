@@ -6,7 +6,7 @@ Added in `1.6.0`, these three mechanisms let teams extend `cad-deliver-mcp` with
 
 ## 1. External Rules (Plugins)
 
-External rules subclass `BaseStandardRule`, operate strictly on `ParsedDrawing`, and cannot import `ezdxf`, `pymupdf` / `fitz`, or `cad_deliver.parsers`.
+External rules subclass `BaseStandardRule`, operate strictly on `ParsedDrawing`, and cannot import `ezdxf`, `pymupdf` / `fitz`, or `cad_deliver.parsers`. The static import scan is a lint guard, **not** an OS/process security sandbox — only load plugins you trust.
 
 ### Rules
 
@@ -85,8 +85,10 @@ Outputs an [in-toto Statement v1](https://in-toto.io/Statement/v1) JSON document
 
 - `subject[]`: `{ name, digest: { sha256 } }` for every checked file.
 - `predicateType`: `"https://cad-deliver.dev/verdict/v1"`.
-- `predicate`: `verdict`, `profile`, `rule_profile`, `tool_version`, `ruleset_digest`, `generated`, `counts`, `findings`, `waived`, `baselined`, optional `spec`, and `signature`.
+- `predicate`: `verdict`, `profile`, `rule_profile`, `tool_version`, `ruleset_digest`, `generated`, `counts`, `findings`, `waived`, `baselined`, and optional `spec`.
 
-**Unsigned by default:** Without `--sign`, `predicate.signature` is `null` (unsigned). No signing library is added to core dependencies. Passing `--sign` (with optional `--sign-key <path>`) invokes an external `cosign` binary if installed on `PATH`.
+**Unsigned by default:** Without `--sign`, statements are emitted unsigned with no embedded `signature` field. No signing library is added to core dependencies. Passing `--sign` (with optional `--sign-key <path>`) invokes external `cosign sign-blob` to emit a detached `<statement>.sig.bundle` (verify with `cosign verify-blob --bundle <statement>.sig.bundle <statement>`). Programmatic callers who need DSSE envelopes can use `wrap_dsse()` / `unwrap_dsse()` directly.
+
+When `--redact` is passed together with `--attestation`, subject names in the emitted statement are redacted as well (`redacted://<hash12>/<name>`).
 
 MCP `deliver://audit/{staging_id}` attaches the same in-toto Statement v1 under the `"attestation"` key after verification.

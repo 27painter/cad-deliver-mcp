@@ -9,6 +9,23 @@ Version `1.0.0` is the first release where every number quoted in the README can
 be reproduced from a file committed to this repository. Earlier releases could
 not make that claim, which is the whole point of the project.
 
+## [1.7.1] — 2027-01-01
+
+### Fixed
+
+- **Duplicate basenames across subdirectories (`cad_deliver/cli.py`, `cad_deliver/report_formats.py`, `cad_deliver/baseline.py`, `cad_deliver/parsers/dxf_fixer.py`):** Added full `"path"` to `report["rules"]` entries and matched by full path first in `report_formats._extract_findings()`; added `relpath` to `BaselineEntry` and switched `baseline_match_key()` to normalized relative paths (falling back to basename for legacy v1 baselines without `relpath`); updated `dxf_fixer.apply_fix_plan_to_copy()` to accept `rel_path` (preserving subdirectories, rejecting traversal) and refuse overwriting existing copies unless `overwrite=True`.
+- **Safe `--apply-fixes` semantics (`cad_deliver/rules/gb/title_block.py`, `cad_deliver/cli.py`):** Removed fabricated `"TBD"` `set_attrib` ops from `gb.title_block` `fix_plan`; kept the top-level report, verdict, and exit code bound to the original targets and reported re-verified fixed copies under `fix_applied.{before_verdict, after_verdict, after_counts, files}`.
+- **Crashed files visible across all outputs (`cad_deliver/pipeline.py`, `cad_deliver/cli.py`, `cad_deliver/report_formats.py`):** Counted `crashed` files in `counts.failures`, included `"crashed"` on `report["files"]`, emitted `E_FILE_CRASHED` across SARIF/GitHub/JUnit, and marked crashed entries as `FAIL` in tty output.
+- **Empty `--new-from-rev` diff visibility (`cad_deliver/cli.py`):** Recorded `diff_filter: {rev, changed_files}`, appended `"no files changed since <rev>; nothing was verified"` to `not_checked`, and printed a `note:` line in tty output when zero files changed.
+- **Expired waiver double-count (`cad_deliver/pipeline.py`):** Stopped adding `E_WAIVER_EXPIRED` into `counts.failures` since the underlying restored finding is already counted.
+- **Tool codes catalog & `explain` (`cad_deliver/rules/registry.py`, `cad_deliver/rules/__init__.py`):** Added `TOOL_CODES` covering `NOT_APPLICABLE`, `E_RULE_CRASHED`, `E_FILE_CRASHED`, `E_WAIVER_CONFIG`, `waiver.config`, `E_WAIVER_EXPIRED`, `W_WAIVER_STALE`, `E_BASELINE_CONFIG`, `baseline.config`, `W_BASELINE_STALE`, `E_SPEC_CONFIG`, `spec.config`, `delivery.missing`, and `delivery.empty`; wired into `rules_catalog()`, `explain_identifier()`, `suggest_identifiers()`, and regenerated `docs/rules.md`.
+- **Attestation clarity (`cad_deliver/attestation.py`):** Removed unused `"signature": None` from statement `predicate`, preserved `redacted://` URIs in subject names when `--redact` is active, and clarified `cosign sign-blob`/`verify-blob` detached bundle vs. programmatic `wrap_dsse()`.
+- **MCP config fallback & waiver opt-in (`cad_deliver/server.py`):** Wired trusted user config (`~/.config/cad-deliver/config.toml` / `CAD_DELIVER_USER_CONFIG`) as fallback for `staging_dir` and `allowed_targets` when env vars are unset (never reading project configs from target directories), and defaulted `deliver_stage(..., auto_waivers=False)`.
+- **External rule cache invalidation (`cad_deliver/rules/registry.py`):** Hashed external rule source bytes into `ruleset_digest()` so `--cache-dir` invalidates when plugin code changes.
+- **JUnit mixed FAIL+UNKNOWN & abstained rule IDs (`cad_deliver/report_formats.py`):** Emitted `<system-err>` with UNKNOWN details alongside `<failure>` when a file has both; used the specific abstained `rule_id` (e.g. `gb.title_block`) instead of generic `NOT_APPLICABLE` as `ruleId`/`title` with `level: "error"` and `"UNKNOWN is not a pass."`.
+- **Collection & tty polish (`cad_deliver/cli.py`, `cad_deliver/server.py`):** Skipped `cad-deliver-fixed/` directories during artefact collection and displayed `waiv` / `base` markers instead of `FAIL` / `ERROR` in tty output.
+- **Docs (`docs/waivers.md`, `docs/baseline.md`, `docs/extensibility.md`, `docs/rules.md`, `README.md`, `README.zh.md`):** Fixed stale Batch D link, documented `fnmatch` glob behavior, CLI vs. MCP config/waiver scope, lint-only import scan disclaimer, `cosign` bundle verification, `--redact` on attestations, and empty `--new-from-rev` exception.
+
 ## [1.7.0] — 2027-01-01
 
 ### Added

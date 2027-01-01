@@ -33,8 +33,8 @@ CLI flags  >  inline --config "key = value"  >  explicit --config file  >  upwar
 | `waivers` | string | Path to waivers TOML (relative to the config file) |
 | `baseline` | string | Path to baseline JSON (relative to the config file) |
 | `severity` | table | Per-code/check severity overrides (`"error"` or `"warning"`; never downgrades `BLOCKED`) |
-| `allowed_targets` | list / `;` string | Target allowlist roots |
-| `staging_dir` | string | Default staging directory |
+| `allowed_targets` | list / `;` string | Target allowlist roots (MCP reads user config only when `CAD_DELIVER_ALLOWED_TARGETS` is unset) |
+| `staging_dir` | string | Default staging directory (MCP reads user config only when `CAD_DELIVER_STAGING` is unset) |
 | `format` | string | `tty`, `json`, `sarif`, `junit`, or `github` |
 | `strict_waivers` | bool | Upgrade `W_WAIVER_STALE` to `error` |
 | `show_suppressed` | bool | Show waived entries in `tty` output |
@@ -44,6 +44,8 @@ Unknown keys emit a warning on `stderr` without silently disappearing; malformed
 ### Isolation (`--isolated`)
 
 Passing `--isolated` disables **all** config-file discovery (project and user) as well as automatic `.cad-deliver-waivers.toml` discovery, matching `ruff --isolated`.
+
+> **CLI vs. MCP config scope:** Project configs (`cad-deliver.toml`, `pyproject.toml`) are discovered by the CLI only. The MCP server reads **only** the trusted user-level config (`~/.config/cad-deliver/config.toml` / `CAD_DELIVER_USER_CONFIG`) as a fallback for `staging_dir` and `allowed_targets` when `CAD_DELIVER_STAGING` / `CAD_DELIVER_ALLOWED_TARGETS` are unset, never from an untrusted target directory.
 
 ```toml
 # cad-deliver.toml
@@ -79,7 +81,7 @@ cad-deliver path/to/drawings --profile GB_T_TIER1 --baseline .cad-deliver-baseli
 
 ### Fingerprint Design (No File SHA-256)
 
-Baseline matching keys use `(basename, code, fingerprint)` where `fingerprint` is computed from:
+Baseline matching keys use `(relpath, code, fingerprint)` (falling back to `(basename, code, fingerprint)` for legacy v1 entries without `relpath`) where `fingerprint` is computed from:
 
 1. `handle` / `location` evidence (when present), else
 2. `name` / `measured` evidence (when present), else

@@ -336,14 +336,19 @@ python tests/test_rules.py
 
 ## 版本
 
-### 1.7.0
+### 1.7.1
 
-新增结构化安全修复计划（`--fix-dry-run` 与基于副本的 `--apply-fixes`、`parsers/dxf_fixer.py`）、
-`confidence: "measured" | "inferred"` 维度（比例推断标为 `inferred`）、`--redact` 脱敏输出、
-`--new-from-rev` git diff 增量检查与可选 `--cache-dir` SHA-256 缓存。
+修复 1.7.0 审查报告中的全部 P1/P2/P3 问题：跨子目录同名隔离（`report_formats`、`baseline`、`dxf_fixer`）；
+移除标题栏 `"TBD"` 自动填充并让 `--apply-fixes` 顶层裁决/退出码始终绑定原文件（副本复核结果写入 `fix_applied`）；
+`crashed` 文件在全部格式中报 `E_FILE_CRASHED` 并计入 `counts.failures`；空 `--new-from-rev` diff 显式写入
+`diff_filter` 与 `not_checked`；消除过期豁免重复计数；补充 `TOOL_CODES` 至 `rules`/`explain`/`docs/rules.md`；
+移除 attestation 中冗余的 `predicate.signature`；MCP 接入用户级配置回退且默认 `auto_waivers=False`；
+`ruleset_digest()` 对外部规则源码字节计算哈希；JUnit 混合 FAIL+UNKNOWN 时输出 `<system-err>`；弃权项使用具体 `rule_id`。
 
 <details>
 <summary>更早版本</summary>
+
+- **1.7.0** — 新增结构化安全修复计划（`--fix-dry-run` 与基于副本的 `--apply-fixes`、`parsers/dxf_fixer.py`）、`confidence: "measured" | "inferred"` 维度、`--redact` 脱敏输出、`--new-from-rev` git diff 增量检查与可选 `--cache-dir` SHA-256 缓存。
 
 - **1.6.0** — 新增外部规则插件入口（`cad_deliver.rules` entry point、`--rules-dir`、自定义 `[profiles]`）、声明式交付需求（`--spec` 与 MCP `deliver_stage(..., spec=...)`）与 in-toto Statement v1 声明（`--attestation`、DSSE 辅助函数、MCP 审计资源附带，默认未签名）。详见 [docs/extensibility.md](docs/extensibility.md)。
 

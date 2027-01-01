@@ -27,7 +27,7 @@ from datetime import date
 from pathlib import Path
 
 from . import __version__
-from .baseline import Baseline, baseline_match_key, finding_fingerprint
+from .baseline import Baseline, _relpath as _baseline_relpath, baseline_match_key, finding_fingerprint
 from .core import CRITICAL_RULES, FIX_HINTS, KIND_BY_EXT, MIN_BYTES, sha256
 from .geometry import dxf_checks, model_checks, pdf_checks, review_checks, step_checks, topology
 from .models import Check, ParsedDrawing, Severity, Verdict
@@ -639,6 +639,7 @@ def summarize(
         )
 
     baseline_counts: Counter[tuple[str, str, str]] = Counter()
+    legacy_baseline_counts: Counter[tuple[str, str, str]] = Counter()
     if baseline_error is not None:
         baseline_issues.append(
             {
@@ -653,7 +654,14 @@ def summarize(
         )
     elif baseline is not None:
         for entry in baseline.entries:
-            baseline_counts[baseline_match_key(entry.file, entry.code, entry.fingerprint)] += 1
+            if entry.relpath:
+                baseline_counts[
+                    baseline_match_key(entry.relpath, entry.code, entry.fingerprint)
+                ] += 1
+            else:
+                legacy_baseline_counts[
+                    baseline_match_key(entry.file, entry.code, entry.fingerprint)
+                ] += 1
         if rule_profile is not None:
             cur_digest = ruleset_digest(rule_profile, severity_overrides=severity_overrides)
             if baseline.rule_profile != rule_profile or baseline.ruleset_digest != cur_digest:
@@ -698,9 +706,17 @@ def summarize(
         if baseline is None or baseline_error is not None:
             return False
         fp = finding_fingerprint(code, detail, ev_dicts)
-        bkey = baseline_match_key(path, code, fp)
+        bkey = baseline_match_key(_baseline_relpath(path, base_dir), code, fp)
+        matched = False
         if baseline_counts[bkey] > 0:
             baseline_counts[bkey] -= 1
+            matched = True
+        else:
+            legacy_key = baseline_match_key(os.path.basename(path), code, fp)
+            if legacy_baseline_counts[legacy_key] > 0:
+                legacy_baseline_counts[legacy_key] -= 1
+                matched = True
+        if matched:
             baselined.append(
                 {
                     "file": os.path.basename(path),
@@ -855,21 +871,25 @@ def summarize(
                 )
 
     issue_list = waiver_issues + baseline_issues + spec_issues
+    # E_WAIVER_EXPIRED annotates a finding that is already restored into
+    # remaining_errors; counting it here too would double-count one failure.
     issue_err_count = sum(
-        1 for wi in issue_list if wi["severity"] == Severity.ERROR.value
+        1
+        for wi in issue_list
+        if wi["severity"] == Severity.ERROR.value and wi.get("code") != "E_WAIVER_EXPIRED"
     )
     issue_warn_count = sum(
         1 for wi in issue_list if wi["severity"] == Severity.WARNING.value
     )
 
-    failures = remaining_errors + len(missing) + issue_err_count
+    crashed = [v for v in verdicts if v.crashed]
+    failures = remaining_errors + len(missing) + issue_err_count + len(crashed)
     if not verdicts and not allow_empty:
         # A job that produced nothing must never report success.
         failures += 1
 
     total_warnings = warnings + issue_warn_count
     total_blocked = len(blocked_items)
-    crashed = [v for v in verdicts if v.crashed]
 
     if waiver_error is not None or baseline_error is not None or spec_error is not None:
         verdict = Verdict.UNKNOWN

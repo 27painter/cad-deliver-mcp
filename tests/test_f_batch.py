@@ -28,7 +28,7 @@ def _run_cli(argv: list[str]) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
-def _build_fixable_dxf(path: Path) -> None:
+def _build_fixable_dxf(path: Path, *, fill_title: bool = False) -> None:
     doc = ezdxf.new("R2018", setup=True)
     doc.header["$INSUNITS"] = 0  # triggers set_var $INSUNITS -> 4
     doc.layers.add("粗实线", lineweight=50)
@@ -45,7 +45,7 @@ def _build_fixable_dxf(path: Path) -> None:
     sheet = doc.layouts.get("Layout1")
     sheet.dxf.paper_width, sheet.dxf.paper_height = 420.0, 297.0
     sheet.add_blockref("TITLEBLOCK", (10, 10)).add_auto_attribs(
-        {"图名": "", "图号": "GB-100", "比例": "1:1"}  # blank 图名 -> set_attrib
+        {"图名": "盖板" if fill_title else "", "图号": "GB-100", "比例": "1:1"}
     )
     sheet.add_text("比例 1:1", dxfattribs={"height": 4, "style": "GB"}).set_placement((20, 20))
     doc.saveas(path)
@@ -90,14 +90,15 @@ def test_fix_dry_run_does_not_modify_files_and_outputs_safe_ops():
         data = json.loads(stdout)
         ops = data["plans"][0]["ops"]
         op_kinds = {op["op"] for op in ops}
-        assert {"set_var", "move_entity", "set_attrib"}.issubset(op_kinds), ops
+        assert {"set_var", "move_entity"}.issubset(op_kinds), ops
+        assert "set_attrib" not in op_kinds, "must never auto-fill blank title-block fields with TBD"
 
 
-def test_apply_fixes_edits_copy_only_and_reverifies():
+def test_apply_fixes_edits_copy_only_and_keeps_original_verdict():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         dxf = base / "fixme.dxf"
-        _build_fixable_dxf(dxf)
+        _build_fixable_dxf(dxf, fill_title=True)
         before_sha = sha256(dxf)
         fix_dir = base / "fixed_copies"
         out = base / "delivery.json"
@@ -117,12 +118,89 @@ def test_apply_fixes_edits_copy_only_and_reverifies():
         )
         assert sha256(dxf) == before_sha, "--apply-fixes must never mutate the original"
         rep = json.loads(out.read_text(encoding="utf-8"))
+        # Top-level verdict & exit code remain bound to original target
+        assert rc == 1
+        assert rep["verdict"] == "fail"
         assert rep["fix_applied"]["before_verdict"] == "fail"
         assert rep["fix_applied"]["after_verdict"] == "pass"
-        assert rc == 0
+        assert rep["fix_applied"]["after_counts"]["failures"] == 0
         copy_file = fix_dir / "fixme.dxf"
         assert copy_file.is_file()
         assert sha256(copy_file) != before_sha
+
+        # Blank title block stays FAIL even after copy fixes (no TBD bypass)
+        blank = base / "blank.dxf"
+        _build_fixable_dxf(blank, fill_title=False)
+        out_b = base / "blank.json"
+        rc_b, _, _ = _run_cli(
+            [
+                str(blank),
+                "--isolated",
+                "--profile",
+                "GB_T_TIER1",
+                "--apply-fixes",
+                "--fix-out-dir",
+                str(base / "fixed_blank"),
+                "--out",
+                str(out_b),
+            ]
+        )
+        rep_b = json.loads(out_b.read_text(encoding="utf-8"))
+        assert rc_b == 1
+        assert rep_b["fix_applied"]["after_verdict"] == "fail"
+
+
+def test_apply_fixes_preserves_subdirs_and_refuses_overwrite():
+    from cad_deliver.parsers.dxf_fixer import apply_fix_plan_to_copy
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        sub_a = base / "src" / "a"
+        sub_b = base / "src" / "b"
+        sub_a.mkdir(parents=True)
+        sub_b.mkdir(parents=True)
+        _build_fixable_dxf(sub_a / "part.dxf", fill_title=True)
+        _build_fixable_dxf(sub_b / "part.dxf", fill_title=True)
+        fix_dir = base / "fixed"
+        out = base / "delivery.json"
+
+        rc, _, _ = _run_cli(
+            [
+                str(base / "src"),
+                "--isolated",
+                "--profile",
+                "GB_T_TIER1",
+                "--apply-fixes",
+                "--fix-out-dir",
+                str(fix_dir),
+                "--out",
+                str(out),
+            ]
+        )
+        assert rc == 1
+        assert (fix_dir / "a" / "part.dxf").is_file()
+        assert (fix_dir / "b" / "part.dxf").is_file()
+
+        # Refuses silent overwrite when overwrite=False
+        try:
+            apply_fix_plan_to_copy(
+                sub_a / "part.dxf",
+                [{"op": "set_var", "name": "$INSUNITS", "value": 4}],
+                fix_dir,
+                rel_path="a/part.dxf",
+            )
+            raise AssertionError("expected FileExistsError")
+        except FileExistsError:
+            pass
+
+        # Explicit set_attrib with real value still works programmatically
+        res = apply_fix_plan_to_copy(
+            sub_a / "part.dxf",
+            [{"op": "set_attrib", "block": "TITLEBLOCK", "tag": "图名", "value": "支座"}],
+            base / "manual_fix",
+            rel_path="a/part.dxf",
+        )
+        assert res["applied"] and res["applied"][0]["op"] == "set_attrib"
 
 
 def test_confidence_marks_scaled_sheet_as_inferred():
@@ -177,13 +255,17 @@ def test_new_from_rev_filters_to_git_changed_files():
         subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
         subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(repo), check=True)
 
-        # Clean tree -> 0 changed files -> PASS (reports written outside repo)
+        # Clean tree -> 0 changed files -> PASS with explicit diff_filter & not_checked note
         out_clean = base / "clean.json"
-        rc_clean, _, _ = _run_cli(
+        rc_clean, tty_clean, _ = _run_cli(
             [str(repo), "--isolated", "--profile", "GB_T_TIER1", "--new-from-rev", "HEAD", "--out", str(out_clean)]
         )
         assert rc_clean == 0
-        assert json.loads(out_clean.read_text(encoding="utf-8"))["counts"]["files"] == 0
+        rep_clean = json.loads(out_clean.read_text(encoding="utf-8"))
+        assert rep_clean["counts"]["files"] == 0
+        assert rep_clean["diff_filter"] == {"rev": "HEAD", "changed_files": 0}
+        assert any("no files changed since HEAD" in s for s in rep_clean["not_checked"])
+        assert "note: no files changed since HEAD" in tty_clean
 
         # Touch only good.dxf -> bad.dxf is skipped -> PASS
         good.write_bytes(good.read_bytes() + b"\n")
@@ -220,6 +302,60 @@ def test_sha256_cache_reuses_verdict():
         assert r1["verdict"] == r2["verdict"]
         assert r1["counts"] == r2["counts"]
         assert r1["rules"] == r2["rules"]
+
+
+def test_external_rule_source_change_invalidates_ruleset_digest():
+    from cad_deliver.rules import (
+        load_rules_from_dir,
+        register_profile,
+        reset_custom_profiles,
+        ruleset_digest,
+        unregister_external_rules,
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        rdir = Path(tmp)
+        rule_file = rdir / "ext_cache_rule.py"
+        tpl = (
+            "from cad_deliver.models import Severity\n"
+            "from cad_deliver.rules.base import BaseStandardRule, RuleResult, register_rule\n"
+            "@register_rule\n"
+            "class CacheTestRule(BaseStandardRule):\n"
+            "    rule_id = 'co.cache_test'\n"
+            "    codes = ('E_CACHE_TEST',)\n"
+            "    default_severity = Severity.ERROR\n"
+            "    def check(self, drawing, ctx):\n"
+            "        return [RuleResult(self.rule_id, 'E_CACHE_TEST', {ok}, Severity.ERROR, 'msg')]\n"
+        )
+        try:
+            rule_file.write_text(tpl.format(ok="True"), encoding="utf-8")
+            load_rules_from_dir(rdir)
+            register_profile("CACHE_EXT", ["co.cache_test"])
+            d1 = ruleset_digest("CACHE_EXT")
+
+            unregister_external_rules()
+            reset_custom_profiles()
+
+            rule_file.write_text(tpl.format(ok="False"), encoding="utf-8")
+            load_rules_from_dir(rdir)
+            register_profile("CACHE_EXT", ["co.cache_test"])
+            d2 = ruleset_digest("CACHE_EXT")
+
+            assert d1 != d2, "external rule source change must invalidate ruleset_digest"
+        finally:
+            unregister_external_rules()
+            reset_custom_profiles()
+
+
+def test_collect_skips_cad_deliver_fixed_dir():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        _build_scaled_dxf(base / "orig.dxf")
+        fixed = base / "cad-deliver-fixed"
+        fixed.mkdir()
+        _build_scaled_dxf(fixed / "orig.dxf")
+        collected = cli.collect([str(base)])
+        assert len(collected) == 1 and collected[0].endswith("orig.dxf")
 
 
 def main() -> int:
