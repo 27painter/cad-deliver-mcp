@@ -119,6 +119,8 @@ src/cad_deliver/
 │   ├── taxonomy.py    #   cad_deliver.taxonomy 的兼容再导出
 │   ├── registry.py    #   PROFILES + SEVERITY_PROFILES + 执行器
 │   └── gb/            #   GB/T 14689 幅面、GB/T 4457.2 图层与闭合、GB/T 10609.1 标题栏
+├── config.py          # TOML 配置向上发现、校验与优先级合并
+├── baseline.py        # 历史欠账基线生成与内容指纹匹配
 ├── waivers.py         # TOML 豁免模型、校验、自动发现与匹配器
 ├── report_formats.py  # SARIF 2.1.0、GitHub 注解与 JUnit XML 渲染器
 └── cli.py             # 由 dsh-sw-cad 调用的向后兼容命令行
@@ -213,9 +215,13 @@ python -c "import glob, os, subprocess, sys, tempfile; out=os.path.join(tempfile
 ```bash
 cad-deliver <目录|文件>... [--profile LEGACY_COMPAT|GB_T_TIER1|GEOMETRY_ONLY] \
                             [--require drawing,pdf] [--out delivery.json] \
+                            [--config file.toml|'key = value'] [--isolated] \
+                            [--baseline .cad-deliver-baseline.json] [--show-baselined] \
                             [--waivers file.toml] [--strict-waivers] [--show-suppressed] \
                             [--format tty|json|sarif|junit|github] [--json] [--quiet]
 ```
+
+* **配置与基线：** 从目标目录向上自动发现 `cad-deliver.toml` 或 `pyproject.toml [tool.cad-deliver]`（优先级：CLI > 内联 `--config` > 显式 `--config` 文件 > 项目配置 > 用户配置 > 默认；`--isolated` 可关闭全部发现）。通过 `cad-deliver baseline <目录|文件>... --out .cad-deliver-baseline.json` 生成基线并用 `--baseline` 只拦新增错误。详见 [docs/baseline.md](docs/baseline.md)。
 
 * **豁免（Waiver）：** 目标目录下的 `.cad-deliver-waivers.toml` 会自动发现（也可通过 `--waivers <file>` 显式指定）。豁免只作用于已判定的 `ERROR` 级失败，`BLOCKED` 检查与关键规则弃权（`UNKNOWN`）绝不允许被豁免成 `PASS`。完整字段与状态说明见 [docs/waivers.md](docs/waivers.md)。
 * **规则目录与解释：** 运行 `cad-deliver rules [--json]` 查看全部规则与内置检查，或运行 `cad-deliver explain <CODE|rule_id> [--json]` 查询标准条款、前置条件、阈值、证据字段、修复建议与夹具示例（同样可通过 MCP 只读资源 `deliver://rules` 及自动生成的 [docs/rules.md](docs/rules.md) 获取）。
@@ -294,6 +300,8 @@ python tests/test_rules.py
 * `tests/test_server.py` —— 端到端 `stage → verify → commit`、SHA-256 篡改拒绝、同名冲突拒绝
 * `tests/test_verdict_aggregation.py` —— 弃权传播（`UNKNOWN`）、未知类型阻断及重名拒绝（CLI 与 MCP）
 * `tests/test_cr_batches.py` —— 损坏 PDF 阻断、多路径暂存、TTL 清理、GBK/UTF-8 编码告警、`dim_text` 去重、单次 STEP 遍历、多页 PDF 与目标路径白名单
+* `tests/test_config.py` —— 向上配置发现、多级优先级、`--isolated`、坏 TOML 报错、未知键告警与 `severity` 覆盖
+* `tests/test_baseline.py` —— 基线生成与匹配、改文件后新增缺陷仍阻断、`W_BASELINE_STALE`、不压制 `UNKNOWN`/`BLOCKED` 与元数据忽略
 * `tests/test_rules_doc.py` —— `docs/rules.md` 与注册表同步断言、`rules` / `explain` 命令稳定性、未知 ID 提示、示例夹具存在性及 `deliver://rules` 一致性
 * `tests/test_waivers.py` —— 豁免命中、过期、stale、未知 code/rule、空 reason、防绕过 `UNKNOWN` 与篡改检测（CLI 与 MCP 一致）
 * `tests/test_report_formats.py` —— SARIF 2.1.0 schema 校验、`real` / `real_sw` 五格式一致性、`UNKNOWN` / `BLOCKED` 语义及 `--format` / `--json` / `--quiet` 行为
@@ -314,15 +322,17 @@ python tests/test_rules.py
 
 ## 版本
 
-### 1.4.1
+### 1.5.0
 
-在 `BaseStandardRule` 上补齐规则文档元数据，新增 `cad-deliver rules [--json]` 与
-`cad-deliver explain <CODE|rule_id> [--json]` 子命令、只读 MCP 资源 `deliver://rules`，
-以及由注册表自动生成的 [docs/rules.md](docs/rules.md)（`scripts/gen_rules_doc.py --check`），
-并由 `tests/test_rules_doc.py` 守护所有 `Code` 与规则均可查询且文档同步。
+新增 TOML 配置向上发现（`cad-deliver.toml`、`pyproject.toml [tool.cad-deliver]`、用户配置、
+内联 `--config "key = value"`、`--isolated` 及按 code 的 `severity` 覆盖）与基于内容指纹的历史基线
+（`cad-deliver baseline`、`--baseline`、`--show-baselined`、`W_BASELINE_STALE`、`ruleset_digest`）。
+详见 [docs/baseline.md](docs/baseline.md)。
 
 <details>
 <summary>更早版本</summary>
+
+- **1.4.1** — 在 `BaseStandardRule` 上补齐规则文档元数据，新增 `cad-deliver rules [--json]` 与 `cad-deliver explain <CODE|rule_id> [--json]`、只读 MCP 资源 `deliver://rules` 以及由注册表自动生成的 [docs/rules.md](docs/rules.md)（`scripts/gen_rules_doc.py --check`）。
 
 - **1.4.0** — 将 CLI 与 MCP 裁决聚合统一收敛至 `pipeline.summarize()`，并新增可审计的 TOML 豁免机制（`cad_deliver/waivers.py`、[docs/waivers.md](docs/waivers.md)）：支持必填 `reason`、`expires`、`W_WAIVER_STALE` / `--strict-waivers`、自动发现、`--show-suppressed` 及 MCP 两阶段 SHA-256 锁定；`BLOCKED` / `UNKNOWN` 绝不可被豁免为 `PASS`。
 

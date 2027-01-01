@@ -26,6 +26,7 @@ from .registry import (
     registry_snapshot,
     render_rules_markdown,
     rules_catalog,
+    ruleset_digest,
     run_profile,
     suggest_identifiers,
 )
@@ -59,6 +60,7 @@ __all__ = [
     "registry_snapshot",
     "render_rules_markdown",
     "rules_catalog",
+    "ruleset_digest",
     "run_profile",
     "suggest_identifiers",
 ]

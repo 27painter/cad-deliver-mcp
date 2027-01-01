@@ -20,6 +20,8 @@ profile enabled it — that is the comparison a reader switching profiles wants.
 from __future__ import annotations
 
 import difflib
+import hashlib
+import json
 
 from ..core import FIX_HINTS
 from ..models import ParsedDrawing, Severity
@@ -105,17 +107,56 @@ def available_profiles() -> list[str]:
     return sorted(PROFILES)
 
 
-def context_for(profile: str) -> RuleContext:
+def context_for(
+    profile: str,
+    severity_overrides: dict[str, Severity] | None = None,
+) -> RuleContext:
     if profile not in PROFILES:
         raise KeyError(f"unknown profile {profile!r}; known: {', '.join(available_profiles())}")
-    return RuleContext(profile=profile, severities=dict(SEVERITY_PROFILES.get(profile, {})))
+    severities = dict(SEVERITY_PROFILES.get(profile, {}))
+    if severity_overrides:
+        severities.update(severity_overrides)
+    return RuleContext(profile=profile, severities=severities)
+
+
+def ruleset_digest(
+    profile: str,
+    severity_overrides: dict[str, Severity] | None = None,
+) -> str:
+    """Deterministic SHA-256 digest of a profile's rules, thresholds, and severities."""
+    if profile not in PROFILES:
+        raise KeyError(f"unknown profile {profile!r}; known: {', '.join(available_profiles())}")
+    ctx = context_for(profile, severity_overrides=severity_overrides)
+    registered = all_rules()
+    rule_ids = list(PROFILES[profile])
+    rule_meta = []
+    for rid in rule_ids:
+        cls = registered.get(rid)
+        rule_meta.append(
+            {
+                "rule_id": rid,
+                "codes": list(cls.codes) if cls else [],
+                "thresholds": cls.thresholds if cls else "",
+                "version_added": cls.version_added if cls else "",
+            }
+        )
+    payload = {
+        "profile": profile,
+        "rule_ids": rule_ids,
+        "severities": {k: v.value for k, v in sorted(ctx.severities.items())},
+        "rules": rule_meta,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def run_profile(
-    drawing: ParsedDrawing, profile: str = DEFAULT_PROFILE
+    drawing: ParsedDrawing,
+    profile: str = DEFAULT_PROFILE,
+    severity_overrides: dict[str, Severity] | None = None,
 ) -> list[RuleResult]:
     """Run every rule the profile selects. One failing rule never stops the rest."""
-    ctx = context_for(profile)
+    ctx = context_for(profile, severity_overrides=severity_overrides)
     results: list[RuleResult] = []
     for rule_id in PROFILES[profile]:
         rule: BaseStandardRule = get_rule(rule_id)

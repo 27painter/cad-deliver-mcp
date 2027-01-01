@@ -140,6 +140,32 @@ def test_waivers_has_no_direct_cad_dependencies():
     assert not hits, f"waivers.py must not import CAD libraries, parsers/, or pipeline: {hits}"
 
 
+def _assert_no_cad_or_pipeline_imports(filename: str) -> None:
+    path = SRC / filename
+    assert path.exists(), f"{filename} missing"
+    pipeline_re = re.compile(
+        r"^\s*(?:from\s+(?:\.|cad_deliver\.pipeline)\s+import\b.*pipeline"
+        r"|from\s+(?:\.|cad_deliver\.)pipeline\b"
+        r"|import\s+cad_deliver\.pipeline\b)"
+    )
+    hits = [
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if IMPORT_RE.match(line) or PARSER_IMPORT_RE.match(line) or pipeline_re.match(line)
+    ]
+    assert not hits, f"{filename} must not import CAD libraries, parsers/, or pipeline: {hits}"
+
+
+def test_config_has_no_direct_cad_dependencies():
+    """config.py must not import CAD libraries, parsers/, or pipeline."""
+    _assert_no_cad_or_pipeline_imports("config.py")
+
+
+def test_baseline_has_no_direct_cad_dependencies():
+    """baseline.py must not import CAD libraries, parsers/, or pipeline."""
+    _assert_no_cad_or_pipeline_imports("baseline.py")
+
+
 if __name__ == "__main__":
     test_no_new_direct_cad_dependencies()
     test_known_debt_is_still_accurate()
@@ -148,4 +174,6 @@ if __name__ == "__main__":
     test_standards_has_no_direct_cad_dependencies()
     test_report_formats_has_no_direct_cad_dependencies()
     test_waivers_has_no_direct_cad_dependencies()
+    test_config_has_no_direct_cad_dependencies()
+    test_baseline_has_no_direct_cad_dependencies()
     print("layering: ok (0 known debt)")

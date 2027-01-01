@@ -101,11 +101,11 @@ def _extract_findings(report: dict) -> list[_Finding]:
         resolved = raw_file if raw_file in known_paths else by_basename.get(raw_file, raw_file)
         rules_by_path.setdefault(resolved, []).append(r)
 
-    waived_keys: Counter[tuple[str, str, str]] = Counter()
-    for w in report.get("waived", []):
-        raw_p = w.get("path") or w.get("file") or ""
+    suppressed_keys: Counter[tuple[str, str, str]] = Counter()
+    for entry in (*report.get("waived", []), *report.get("baselined", [])):
+        raw_p = entry.get("path") or entry.get("file") or ""
         resolved_p = raw_p if raw_p in known_paths else by_basename.get(raw_p, raw_p)
-        waived_keys[(resolved_p, w.get("code") or "", w.get("detail") or "")] += 1
+        suppressed_keys[(resolved_p, entry.get("code") or "", entry.get("detail") or "")] += 1
 
     findings: list[_Finding] = []
     for f in active_files:
@@ -116,9 +116,9 @@ def _extract_findings(report: dict) -> list[_Finding]:
             check_id = check.get("id", "check")
             detail = check.get("detail", "")
             category, blocked = _severity_to_category(check.get("severity"))
-            wkey = (file_path or "", check_id, detail)
-            if category == "fail" and waived_keys[wkey] > 0:
-                waived_keys[wkey] -= 1
+            skey = (file_path or "", check_id, detail)
+            if category == "fail" and suppressed_keys[skey] > 0:
+                suppressed_keys[skey] -= 1
                 continue
             findings.append(
                 _Finding(
@@ -143,9 +143,9 @@ def _extract_findings(report: dict) -> list[_Finding]:
                 code = r.get("code") or rule_id or "rule"
                 detail = r.get("detail", "")
                 category, blocked = _severity_to_category(r.get("severity"))
-                wkey = (file_path or "", code, detail)
-                if category == "fail" and waived_keys[wkey] > 0:
-                    waived_keys[wkey] -= 1
+                skey = (file_path or "", code, detail)
+                if category == "fail" and suppressed_keys[skey] > 0:
+                    suppressed_keys[skey] -= 1
                     continue
                 findings.append(
                     _Finding(
@@ -174,13 +174,13 @@ def _extract_findings(report: dict) -> list[_Finding]:
                     )
                 )
 
-    for wi in report.get("waiver_issues", []):
+    for wi in (*report.get("waiver_issues", []), *report.get("baseline_issues", [])):
         sev = wi.get("severity")
         category, blocked = _severity_to_category(sev)
         code = (
             wi.get("id")
             if sev == "blocked"
-            else wi.get("code") or wi.get("id") or "waiver.issue"
+            else wi.get("code") or wi.get("id") or "config.issue"
         )
         findings.append(
             _Finding(
@@ -190,7 +190,11 @@ def _extract_findings(report: dict) -> list[_Finding]:
                 file_path=None,
                 fix=(
                     "fix the waivers file and verify again"
-                    if sev == "blocked"
+                    if code == "waiver.config"
+                    else "fix or regenerate the baseline file and verify again"
+                    if code == "baseline.config"
+                    else "regenerate the baseline with 'cad-deliver baseline'"
+                    if code == "W_BASELINE_STALE"
                     else "renew or remove the expired waiver"
                     if code == "E_WAIVER_EXPIRED"
                     else "remove the stale waiver or confirm it is still needed"
@@ -375,6 +379,16 @@ def _build_sarif_rules(report: dict, findings: list[_Finding]) -> list[dict]:
         "W_WAIVER_STALE": (
             "Stale waiver",
             "A configured waiver matched no finding during this run.",
+            False,
+        ),
+        "baseline.config": (
+            "Invalid baseline configuration",
+            "The baseline file could not be loaded or failed validation. UNKNOWN is not a pass.",
+            True,
+        ),
+        "W_BASELINE_STALE": (
+            "Stale baseline",
+            "The baseline rule_profile or ruleset_digest does not match the current run.",
             False,
         ),
     }

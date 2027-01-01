@@ -30,8 +30,17 @@ import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from .baseline import (
+    DEFAULT_BASELINE_FILENAME,
+    Baseline,
+    BaselineError,
+    build_baseline,
+    load_baseline,
+    save_baseline,
+)
+from .config import CONFIG_FILENAME, ConfigError, resolve_config
 from .core import KIND_BY_EXT
-from .models import Verdict
+from .models import Severity, Verdict
 from .pipeline import summarize, verify_file
 from .report_formats import to_github, to_junit, to_sarif
 from .rules import (
@@ -88,12 +97,16 @@ def classify(path: str) -> str | None:
 
 def collect(targets: list[str]) -> list[str]:
     files: list[str] = []
-    waivers_lower = DEFAULT_WAIVERS_FILENAME.lower()
+    skip_names = {
+        DEFAULT_WAIVERS_FILENAME.lower(),
+        CONFIG_FILENAME.lower(),
+        DEFAULT_BASELINE_FILENAME.lower(),
+    }
     for target in targets:
         if os.path.isdir(target):
             for root, _dirs, names in os.walk(target):
                 for name in names:
-                    if name.lower() == waivers_lower:
+                    if name.lower() in skip_names:
                         continue
                     files.append(os.path.join(root, name))
         elif os.path.isfile(target):
@@ -114,6 +127,9 @@ def build_report(
     waivers: list[Waiver] | None = None,
     waiver_error: str | None = None,
     strict_waivers: bool = False,
+    baseline: Baseline | None = None,
+    baseline_error: str | None = None,
+    severity_overrides: dict[str, Severity] | None = None,
     today: date | None = None,
 ) -> dict:
     """Assemble the delivery.json shape dsh-sw-cad 2.2.0 produced, plus rules.
@@ -128,6 +144,10 @@ def build_report(
         waivers=waivers,
         waiver_error=waiver_error,
         strict_waivers=strict_waivers,
+        baseline=baseline,
+        baseline_error=baseline_error,
+        rule_profile=rule_profile,
+        severity_overrides=severity_overrides,
         today=today,
     )
     checked_verdicts = [v for v in verdicts if v.kind != "other"]
@@ -168,6 +188,8 @@ def build_report(
         "blocked": summary.blocked,
         "waived": summary.waived,
         "waiver_issues": summary.waiver_issues,
+        "baselined": summary.baselined,
+        "baseline_issues": summary.baseline_issues,
         "rules": rules,
         "files": [
             {
@@ -188,7 +210,12 @@ def _stdout(line: str = "") -> None:
 
 
 def _print_report(
-    report: dict, verdicts, quiet: bool, *, show_suppressed: bool = False
+    report: dict,
+    verdicts,
+    quiet: bool,
+    *,
+    show_suppressed: bool = False,
+    show_baselined: bool = False,
 ) -> None:
     if quiet:
         pass
@@ -219,6 +246,15 @@ def _print_report(
                 label = issue.get("id") or issue.get("code") or "waiver"
                 _stdout(f"  {mark} {label:<22} {issue.get('detail', '')}")
 
+        if report.get("baseline_issues"):
+            _stdout("\nbaseline issues:")
+            for issue in report["baseline_issues"]:
+                mark = {"warning": "warn", "blocked": "BLOCK"}.get(
+                    issue.get("severity"), "FAIL"
+                )
+                label = issue.get("id") or issue.get("code") or "baseline"
+                _stdout(f"  {mark} {label:<22} {issue.get('detail', '')}")
+
         if show_suppressed and report.get("waived"):
             _stdout("\nwaived:")
             for entry in report["waived"]:
@@ -226,6 +262,14 @@ def _print_report(
                 _stdout(
                     f"  waived {entry.get('code', ''):<22} {entry.get('file', '')}  "
                     f"reason={entry.get('reason', '')}{owner} (expires {entry.get('expires', '')})"
+                )
+
+        if show_baselined and report.get("baselined"):
+            _stdout("\nbaselined:")
+            for entry in report["baselined"]:
+                _stdout(
+                    f"  base   {entry.get('code', ''):<22} {entry.get('file', '')}  "
+                    f"fingerprint={entry.get('fingerprint', '')}"
                 )
 
     # The profile line is always printed, including for `normal`: it is part of
@@ -239,15 +283,24 @@ def _print_report(
     _stdout(profile_line)
     counts = report["counts"]
     waived_part = f", {counts['waived']} waived" if counts.get("waived", 0) else ""
+    baselined_part = (
+        f", {counts['baselined']} baselined" if counts.get("baselined", 0) else ""
+    )
     _stdout(
         f"verdict: {report['verdict']}  ({counts['failures']} failure(s), "
-        f"{counts['warnings']} warning(s), {counts['blocked']} not checked{waived_part})  -> {report['_out']}"
+        f"{counts['warnings']} warning(s), {counts['blocked']} not checked"
+        f"{waived_part}{baselined_part})  -> {report['_out']}"
     )
     if report["verdict"] == "unknown":
         if counts["blocked"]:
             if any(entry.get("id") == "waiver.config" for entry in report.get("blocked", [])):
                 _stdout(
                     "unknown is not a pass: waiver configuration is invalid, "
+                    "so the delivery was not judged."
+                )
+            elif any(entry.get("id") == "baseline.config" for entry in report.get("blocked", [])):
+                _stdout(
+                    "unknown is not a pass: baseline configuration is invalid, "
                     "so the delivery was not judged."
                 )
             elif all(entry.get("id") == "file.kind" for entry in report.get("blocked", [])):
@@ -360,12 +413,84 @@ def _cmd_explain(argv: list[str]) -> int:
     return 0
 
 
+def _cmd_baseline(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="cad-deliver baseline",
+        description="Record current ERROR findings as a baseline JSON file.",
+    )
+    parser.add_argument("targets", nargs="+", help="folder(s) or file(s) to baseline")
+    parser.add_argument(
+        "--profile",
+        default=None,
+        choices=PROFILE_CHOICES,
+        help=f"which rule set to run (default: config or {DEFAULT_PROFILE})",
+    )
+    parser.add_argument(
+        "--out",
+        default=DEFAULT_BASELINE_FILENAME,
+        help=f"where to write the baseline JSON (default: {DEFAULT_BASELINE_FILENAME})",
+    )
+    parser.add_argument(
+        "--config",
+        action="append",
+        default=[],
+        help="path to cad-deliver.toml / pyproject.toml, or inline 'key = value' override",
+    )
+    parser.add_argument(
+        "--isolated",
+        action="store_true",
+        help="ignore all config files and automatic waiver discovery",
+    )
+    parser.add_argument("--quiet", action="store_true", help="suppress summary line")
+    args = parser.parse_args(argv)
+
+    try:
+        cfg = resolve_config(
+            args.targets, config_args=args.config, isolated=args.isolated
+        )
+    except ConfigError as exc:
+        sys.stderr.write(f"config error: {exc}\n")
+        return 2
+    for warning in cfg.warnings:
+        sys.stderr.write(f"warning: {warning}\n")
+
+    profile_value = args.profile or cfg.profile or DEFAULT_PROFILE
+    rule_profile, delivery_mode = resolve_profile(profile_value)
+    severity_overrides = cfg.severity or None
+
+    files = collect(args.targets)
+    verdicts = [
+        verify_file(
+            path,
+            rule_profile,
+            delivery_mode=delivery_mode,
+            severity_overrides=severity_overrides,
+        )
+        for path in files
+    ]
+    data = build_baseline(
+        verdicts,
+        rule_profile=rule_profile,
+        delivery_mode=delivery_mode,
+        severity_overrides=severity_overrides,
+    )
+    saved = save_baseline(data, args.out)
+    if not args.quiet:
+        _stdout(
+            f"baseline: {len(data['entries'])} error finding(s) across "
+            f"{len(data['files'])} file(s) -> {saved}"
+        )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
     if raw_argv and raw_argv[0] == "rules":
         return _cmd_rules(raw_argv[1:])
     if raw_argv and raw_argv[0] == "explain":
         return _cmd_explain(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "baseline":
+        return _cmd_baseline(raw_argv[1:])
 
     parser = argparse.ArgumentParser(
         description="Check a CAD delivery and write the evidence.",
@@ -374,6 +499,7 @@ def main(argv: list[str] | None = None) -> int:
             "subcommands:\n"
             "  cad-deliver rules [--json]                 list rules and built-in checks\n"
             "  cad-deliver explain <CODE|rule_id> [--json] explain one rule, code, or check\n"
+            "  cad-deliver baseline <dir|file>...         record legacy errors into a baseline\n"
             "\n"
             "profiles:\n"
             "  LEGACY_COMPAT  default; file checks only, no standard rules\n"
@@ -387,15 +513,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("targets", nargs="+", help="folder(s) or file(s) to check")
     parser.add_argument(
         "--profile",
-        default=DEFAULT_PROFILE,
+        default=None,
         choices=PROFILE_CHOICES,
-        help=f"which rule set to run (default: {DEFAULT_PROFILE})",
+        help=f"which rule set to run (default: config or {DEFAULT_PROFILE})",
     )
     parser.add_argument("--out", default="delivery.json", help="where to write the report")
     parser.add_argument(
         "--require",
-        default="",
+        default=None,
         help="comma-separated kinds that must be present, e.g. drawing,pdf or step",
+    )
+    parser.add_argument(
+        "--config",
+        action="append",
+        default=[],
+        help="path to cad-deliver.toml / pyproject.toml, or inline 'key = value' override (repeatable)",
+    )
+    parser.add_argument(
+        "--isolated",
+        action="store_true",
+        help="ignore all config files and automatic waiver discovery",
     )
     parser.add_argument(
         "--format",
@@ -418,20 +555,52 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also print waived findings in tty output",
     )
+    parser.add_argument(
+        "--baseline",
+        default=None,
+        help="path to a baseline JSON file generated by 'cad-deliver baseline'",
+    )
+    parser.add_argument(
+        "--show-baselined",
+        action="store_true",
+        help="also print baselined findings in tty output",
+    )
     parser.add_argument("--json", action="store_true", help="alias for --format json")
     parser.add_argument("--quiet", action="store_true", help="only the verdict line (tty format only)")
     args = parser.parse_args(raw_argv)
 
+    try:
+        cfg = resolve_config(
+            args.targets, config_args=args.config, isolated=args.isolated
+        )
+    except ConfigError as exc:
+        sys.stderr.write(f"config error: {exc}\n")
+        return 2
+    for warning in cfg.warnings:
+        sys.stderr.write(f"warning: {warning}\n")
+
     if args.format is None:
-        output_format = "json" if args.json else "tty"
+        output_format = "json" if args.json else (cfg.format or "tty")
     elif args.json and args.format != "json":
         parser.error(f"--json cannot be combined with --format {args.format}")
     else:
         output_format = args.format
 
-    rule_profile, delivery_mode = resolve_profile(args.profile)
+    profile_value = args.profile or cfg.profile or DEFAULT_PROFILE
+    rule_profile, delivery_mode = resolve_profile(profile_value)
+    severity_overrides = cfg.severity or None
+    strict_waivers = args.strict_waivers or cfg.strict_waivers
+    show_suppressed = args.show_suppressed or cfg.show_suppressed
 
-    waiver_path = Path(args.waivers) if args.waivers else discover_waivers(args.targets)
+    if args.waivers:
+        waiver_path: Path | None = Path(args.waivers)
+    elif cfg.waivers:
+        waiver_path = Path(cfg.waivers)
+    elif args.isolated:
+        waiver_path = None
+    else:
+        waiver_path = discover_waivers(args.targets)
+
     waivers: list[Waiver] | None = None
     waiver_error: str | None = None
     if waiver_path is not None:
@@ -440,22 +609,48 @@ def main(argv: list[str] | None = None) -> int:
         except WaiverConfigError as exc:
             waiver_error = str(exc)
 
+    baseline_path: Path | None = (
+        Path(args.baseline)
+        if args.baseline
+        else (Path(cfg.baseline) if cfg.baseline else None)
+    )
+    baseline: Baseline | None = None
+    baseline_error: str | None = None
+    if baseline_path is not None:
+        try:
+            baseline = load_baseline(baseline_path)
+        except BaselineError as exc:
+            baseline_error = str(exc)
+
     files = collect(args.targets)
     verdicts = [
-        verify_file(path, rule_profile, delivery_mode=delivery_mode) for path in files
+        verify_file(
+            path,
+            rule_profile,
+            delivery_mode=delivery_mode,
+            severity_overrides=severity_overrides,
+        )
+        for path in files
     ]
 
-    required = [item.strip() for item in args.require.split(",") if item.strip()]
+    if args.require is not None:
+        required = [item.strip() for item in args.require.split(",") if item.strip()]
+    else:
+        required = list(cfg.require)
+
     report = build_report(
         verdicts,
-        profile_value=args.profile,
+        profile_value=profile_value,
         rule_profile=rule_profile,
         delivery_mode=delivery_mode,
         targets=args.targets,
         required=required,
         waivers=waivers,
         waiver_error=waiver_error,
-        strict_waivers=args.strict_waivers,
+        strict_waivers=strict_waivers,
+        baseline=baseline,
+        baseline_error=baseline_error,
+        severity_overrides=severity_overrides,
     )
 
     out = args.out if os.path.isabs(args.out) else os.path.abspath(args.out)
@@ -466,7 +661,13 @@ def main(argv: list[str] | None = None) -> int:
         handle.write("\n")
 
     if output_format == "tty":
-        _print_report(report, verdicts, args.quiet, show_suppressed=args.show_suppressed)
+        _print_report(
+            report,
+            verdicts,
+            args.quiet,
+            show_suppressed=show_suppressed,
+            show_baselined=args.show_baselined,
+        )
     elif output_format == "json":
         _stdout(json.dumps(payload, indent=2, ensure_ascii=False))
     elif output_format == "sarif":

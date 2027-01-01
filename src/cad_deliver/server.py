@@ -56,6 +56,8 @@ from datetime import datetime, timezone  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
+from .baseline import DEFAULT_BASELINE_FILENAME  # noqa: E402
+from .config import CONFIG_FILENAME  # noqa: E402
 from .models import StageState, Verdict  # noqa: E402
 from .pipeline import classify, summarize, verify_file  # noqa: E402
 from .rules import DEFAULT_PROFILE, available_profiles, rules_catalog  # noqa: E402
@@ -107,7 +109,11 @@ def _split_input_paths(paths: str | list[str]) -> list[str]:
 def _expand(paths: str | list[str], exclude_root: Path | None = None) -> list[str]:
     """Accept one file, several files, a comma/semicolon list, or a folder."""
     items = _split_input_paths(paths)
-    waivers_lower = DEFAULT_WAIVERS_FILENAME.lower()
+    skip_names = {
+        DEFAULT_WAIVERS_FILENAME.lower(),
+        CONFIG_FILENAME.lower(),
+        DEFAULT_BASELINE_FILENAME.lower(),
+    }
 
     out: list[str] = []
     for item in items:
@@ -116,7 +122,7 @@ def _expand(paths: str | list[str], exclude_root: Path | None = None) -> list[st
             out.extend(
                 str(p)
                 for p in sorted(target.rglob("*"))
-                if p.is_file() and p.name.lower() != waivers_lower
+                if p.is_file() and p.name.lower() not in skip_names
             )
         elif target.is_file():
             out.append(str(target))

@@ -9,6 +9,19 @@ Version `1.0.0` is the first release where every number quoted in the README can
 be reproduced from a file committed to this repository. Earlier releases could
 not make that claim, which is the whole point of the project.
 
+## [1.5.0] — 2027-01-01
+
+### Added
+
+- **Configuration files & upward discovery (`cad_deliver/config.py`, `docs/baseline.md`):** Added TOML config support for `cad-deliver.toml`, `pyproject.toml [tool.cad-deliver]`, user config (`~/.config/cad-deliver/config.toml` / `CAD_DELIVER_USER_CONFIG`), and ruff-style inline overrides (`--config "key = value"`). Supports `profile`, `require`, `waivers`, `baseline`, `severity`, `allowed_targets`, `staging_dir`, `format`, `strict_waivers`, and `show_suppressed` with precedence `CLI > inline --config > explicit --config file > upward project config > user config > defaults`. Unknown keys warn on `stderr`; invalid TOML or values exit `2`. Added `--isolated` to disable all config discovery and automatic `.cad-deliver-waivers.toml` discovery.
+- **Baseline generation & `--baseline` (`cad_deliver/baseline.py`, `cad_deliver/cli.py`):** Added `cad-deliver baseline <targets>... --out .cad-deliver-baseline.json` and `--baseline` / `--show-baselined`. Fingerprints match on `(basename, code, handle/location/measured/detail)` **without** file SHA-256 (file digests are recorded in the header as an audit snapshot only), so editing a file never turns legacy debt into new failures. Baselines suppress judged `ERROR` findings only (never `BLOCKED`/`UNKNOWN`); profile or `ruleset_digest` drift emits `W_BASELINE_STALE`, and invalid/missing baseline files report `baseline.config` as `BLOCKED` (`UNKNOWN`, exit `2`).
+- **Rule-set digest & severity overrides (`cad_deliver/rules/registry.py`, `cad_deliver/pipeline.py`):** Added `ruleset_digest(profile, severity_overrides)` and threaded `severity_overrides` through `verify_file()`, `run_profile()`, `context_for()`, and `summarize()` (never downgrading `BLOCKED`).
+- **Tests (`tests/test_config.py`, `tests/test_baseline.py`):** Added 6 config tests, 6 baseline tests, and layering assertions for `config.py` and `baseline.py` in `tests/test_layering.py`.
+
+### Changed
+
+- **Artefact collection & formatters (`cad_deliver/cli.py`, `cad_deliver/server.py`, `cad_deliver/report_formats.py`):** Skipped `cad-deliver.toml` and `.cad-deliver-baseline.json` alongside `.cad-deliver-waivers.toml` when walking directories; added `baselined[]`, `baseline_issues[]`, and `counts.baselined` to `delivery.json`; excluded baselined errors and emitted `baseline.config` / `W_BASELINE_STALE` across SARIF 2.1.0, GitHub annotations, and JUnit XML.
+
 ## [1.4.1] — 2027-01-01
 
 ### Added

@@ -18,17 +18,19 @@ from __future__ import annotations
 
 import os
 import traceback
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from .baseline import Baseline, baseline_match_key, finding_fingerprint
 from .core import CRITICAL_RULES, FIX_HINTS, KIND_BY_EXT, MIN_BYTES, sha256
 from .geometry import dxf_checks, model_checks, pdf_checks, review_checks, step_checks, topology
 from .models import Check, ParsedDrawing, Severity, Verdict
 from .parsers import dxf as dxf_parser
 from .parsers import pdf as pdf_parser
-from .rules import DEFAULT_PROFILE, PROFILES, RuleResult, run_profile
+from .rules import DEFAULT_PROFILE, PROFILES, RuleResult, ruleset_digest, run_profile
 from .waivers import Waiver
 
 
@@ -177,6 +179,7 @@ def verify_file(
     path: str | os.PathLike,
     profile: str = DEFAULT_PROFILE,
     delivery_mode: str = "normal",
+    severity_overrides: dict[str, Severity] | None = None,
 ) -> FileVerdict:
     """Read one file and judge it. Never raises: a crash becomes a failed check."""
     path = str(path)
@@ -231,6 +234,11 @@ def verify_file(
         elif kind == "report":
             verdict.checks.extend(review_checks.check_review_report(path, size))
 
+        if severity_overrides:
+            for check in verdict.checks:
+                if check.ident in severity_overrides and check.severity != Severity.BLOCKED.value:
+                    check.severity = severity_overrides[check.ident].value
+
         verdict.drawing = drawing
 
         # Closure is analysed once, here, and written back onto the drawing so
@@ -243,7 +251,9 @@ def verify_file(
         # Standard rules only make sense on a parsed drawing. A STEP header has
         # no layers or title block to classify.
         if drawing is not None:
-            verdict.rules.extend(run_profile(drawing, profile))
+            verdict.rules.extend(
+                run_profile(drawing, profile, severity_overrides=severity_overrides)
+            )
     except Exception:
         verdict.crashed = traceback.format_exc(limit=2).strip().splitlines()[-1]
 
@@ -264,6 +274,8 @@ class Summary:
     waived: list[dict]
     waiver_issues: list[dict]
     abstained: bool = False
+    baselined: list[dict] = field(default_factory=list)
+    baseline_issues: list[dict] = field(default_factory=list)
 
 
 def summarize(
@@ -273,16 +285,21 @@ def summarize(
     waivers: Sequence[Waiver] | None = None,
     waiver_error: str | None = None,
     strict_waivers: bool = False,
+    baseline: Baseline | None = None,
+    baseline_error: str | None = None,
+    rule_profile: str | None = None,
+    severity_overrides: dict[str, Severity] | None = None,
     today: date | None = None,
     base_dir: str | None = None,
     source_paths: dict[str, str] | None = None,
     allow_empty: bool = False,
 ) -> Summary:
-    """Aggregate file verdicts, required kinds, and waivers into one Summary.
+    """Aggregate file verdicts, required kinds, waivers, and baseline into one Summary.
 
-    Waivers apply ONLY to judged ERROR-level findings (`ok is False`,
-    `severity == "error"`, and for rules `applicable is True`). BLOCKED checks
-    and critical rule abstentions (UNKNOWN) can never be waived into PASS.
+    Both waivers and baselines apply ONLY to judged ERROR-level findings
+    (`ok is False`, `severity == "error"`, and for rules `applicable is True`).
+    BLOCKED checks and critical rule abstentions (UNKNOWN) can never be
+    suppressed into PASS.
     """
     current_date = today or date.today()
     waiver_list = list(waivers or ())
@@ -297,6 +314,8 @@ def summarize(
     blocked_items: list[dict] = []
     waived: list[dict] = []
     waiver_issues: list[dict] = []
+    baselined: list[dict] = []
+    baseline_issues: list[dict] = []
     matched_indices: set[int] = set()
     expired_reported: set[int] = set()
 
@@ -312,6 +331,37 @@ def summarize(
         blocked_items.append(
             {"path": "", "id": "waiver.config", "detail": waiver_error}
         )
+
+    baseline_counts: Counter[tuple[str, str, str]] = Counter()
+    if baseline_error is not None:
+        baseline_issues.append(
+            {
+                "id": "baseline.config",
+                "code": "E_BASELINE_CONFIG",
+                "severity": Severity.BLOCKED.value,
+                "detail": baseline_error,
+            }
+        )
+        blocked_items.append(
+            {"path": "", "id": "baseline.config", "detail": baseline_error}
+        )
+    elif baseline is not None:
+        for entry in baseline.entries:
+            baseline_counts[baseline_match_key(entry.file, entry.code, entry.fingerprint)] += 1
+        if rule_profile is not None:
+            cur_digest = ruleset_digest(rule_profile, severity_overrides=severity_overrides)
+            if baseline.rule_profile != rule_profile or baseline.ruleset_digest != cur_digest:
+                baseline_issues.append(
+                    {
+                        "code": "W_BASELINE_STALE",
+                        "severity": Severity.WARNING.value,
+                        "detail": (
+                            f"baseline was generated for profile {baseline.rule_profile!r} "
+                            f"(digest {baseline.ruleset_digest[:12]}) but current run uses "
+                            f"{rule_profile!r} (digest {cur_digest[:12]}); regenerate the baseline"
+                        ),
+                    }
+                )
 
     def _find_waiver(
         path: str, code: str, rule_id: str | None, evidence: list[dict]
@@ -330,6 +380,37 @@ def summarize(
             ):
                 return idx, w
         return None
+
+    def _try_baseline(
+        path: str,
+        code: str,
+        rule_id: str | None,
+        detail: str,
+        ev_dicts: list[dict],
+        fix: str | None,
+    ) -> bool:
+        if baseline is None or baseline_error is not None:
+            return False
+        fp = finding_fingerprint(code, detail, ev_dicts)
+        bkey = baseline_match_key(path, code, fp)
+        if baseline_counts[bkey] > 0:
+            baseline_counts[bkey] -= 1
+            baselined.append(
+                {
+                    "file": os.path.basename(path),
+                    "path": path,
+                    "code": code,
+                    "rule": rule_id,
+                    "severity": Severity.ERROR.value,
+                    "detail": detail,
+                    "evidence": ev_dicts,
+                    "fix": fix,
+                    "fingerprint": fp,
+                    "source": baseline.source,
+                }
+            )
+            return True
+        return False
 
     remaining_errors = 0
     warnings = 0
@@ -383,7 +464,9 @@ def summarize(
                                 "source": w.source,
                             }
                         )
-                else:
+                elif not _try_baseline(
+                    v.path, check.ident, None, check.detail, [], fix_for(check)
+                ):
                     remaining_errors += 1
 
         skipped = [r for r in v.rules if not r.applicable]
@@ -438,7 +521,9 @@ def summarize(
                                 "source": w.source,
                             }
                         )
-                else:
+                elif not _try_baseline(
+                    v.path, r.code, r.rule_id, r.detail, ev_dicts, r.fix
+                ):
                     remaining_errors += 1
 
     if waiver_error is None:
@@ -457,23 +542,24 @@ def summarize(
                     }
                 )
 
-    waiver_err_count = sum(
-        1 for wi in waiver_issues if wi["severity"] == Severity.ERROR.value
+    issue_list = waiver_issues + baseline_issues
+    issue_err_count = sum(
+        1 for wi in issue_list if wi["severity"] == Severity.ERROR.value
     )
-    waiver_warn_count = sum(
-        1 for wi in waiver_issues if wi["severity"] == Severity.WARNING.value
+    issue_warn_count = sum(
+        1 for wi in issue_list if wi["severity"] == Severity.WARNING.value
     )
 
-    failures = remaining_errors + len(missing) + waiver_err_count
+    failures = remaining_errors + len(missing) + issue_err_count
     if not verdicts and not allow_empty:
         # A job that produced nothing must never report success.
         failures += 1
 
-    total_warnings = warnings + waiver_warn_count
+    total_warnings = warnings + issue_warn_count
     total_blocked = len(blocked_items)
     crashed = [v for v in verdicts if v.crashed]
 
-    if waiver_error is not None:
+    if waiver_error is not None or baseline_error is not None:
         verdict = Verdict.UNKNOWN
     elif failures or crashed:
         verdict = Verdict.FAIL
@@ -489,6 +575,7 @@ def summarize(
         "warnings": total_warnings,
         "blocked": total_blocked,
         "waived": len(waived),
+        "baselined": len(baselined),
     }
     return Summary(
         verdict=verdict,
@@ -498,6 +585,8 @@ def summarize(
         waived=waived,
         waiver_issues=waiver_issues,
         abstained=abstained,
+        baselined=baselined,
+        baseline_issues=baseline_issues,
     )
 
 
